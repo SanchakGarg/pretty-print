@@ -1,5 +1,5 @@
 import { PixelIcon } from "@client/ui/pixel/icons";
-import { Swatch } from "@client/ui/select";
+import { Spool3D } from "@client/ui/spool";
 import type { PlateFilament } from "@shared/api";
 import { family } from "@shared/tray-match";
 
@@ -7,7 +7,7 @@ import { fromSpool, sameMaterial, slotOfSpool, type Spool } from "./filaments";
 
 /*
  * The colours loaded on the printer, in a strip under the object tools: a
- * swatch per AMS tray, outside spool or toolhead, with what it holds and where.
+ * little spool per AMS tray, outside spool or toolhead, with what it holds and where.
  * What a click does depends on the printer and the tool:
  *   one     a one-nozzle printer: the spool becomes the plate's filament
  *   colours several nozzles: the picked objects print in it
@@ -113,7 +113,7 @@ function Chip({ hex, top, bottom, slot, on, why, title, onClick }: { hex: string
       className={`wiggle-on-hover relative inline-flex min-h-9 select-none items-center gap-1.5 ${SHAPE} px-1.5 py-1 text-left transition-colors ${why ? "cursor-not-allowed opacity-40" : on ? ON : "hover:bg-text/[0.06] active:bg-text/[0.1]"}`}
     >
       <span className="relative flex-none">
-        <Swatch hex={hex} size={20} className="wiggle" />
+        <Spool3D colour={hex} size={30} />
         {slot !== null && (
           <span aria-hidden className="tnum absolute -right-1.5 -top-1.5 grid size-[15px] place-items-center rounded-full border-[1.5px] border-ink bg-card text-[0.6rem] font-bold leading-none text-text">
             {slot}
@@ -132,7 +132,7 @@ function Chip({ hex, top, bottom, slot, on, why, title, onClick }: { hex: string
 function EmptySlot({ place }: { place: string }) {
   return (
     <span title={`${place} is empty`} className={`relative inline-flex min-h-9 select-none items-center gap-1.5 ${SHAPE} px-1.5 py-1 opacity-60`}>
-      <span aria-hidden className="size-5 flex-none rounded-full border-[1.5px] border-dashed border-faint" />
+      <Spool3D colour={null} empty size={30} />
       <span className="flex flex-col leading-none">
         <span className="whitespace-nowrap text-[0.72rem] font-semibold text-quiet">Empty</span>
         <span className="whitespace-nowrap text-[0.66rem] text-faint">{place}</span>

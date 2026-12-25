@@ -6,7 +6,7 @@ import { Tag } from "@client/ui/badge";
 import { Button } from "@client/ui/button";
 import { NumberField } from "@client/ui/fields";
 import { Dialog } from "@client/ui/overlay";
-import { Swatch } from "@client/ui/select";
+import { Spool3D } from "@client/ui/spool";
 import { accentCss } from "@client/ui/scene/ink";
 import { useToast } from "@client/ui/toast";
 import type { PrinterView } from "@shared/api";
@@ -73,9 +73,11 @@ export function Toolheads({
                   )}
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 text-[0.88rem] font-semibold">
-                  <Swatch
-                    hex={t.filament ? t.filament.colour : null}
-                    size={14}
+                  <Spool3D
+                    colour={t.filament?.colour ?? null}
+                    empty={!t.filament}
+                    turning={t.active && Boolean(t.filament)}
+                    size={30}
                   />
                   <span className="truncate">
                     {t.filament?.type ?? "Empty"}
