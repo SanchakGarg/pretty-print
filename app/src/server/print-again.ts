@@ -8,7 +8,7 @@ import { HttpError } from "@server/http";
 import { partCode } from "@server/ids";
 import { inTransaction, insertPlate, namesFor, refusal, runSlice, waitingCopies, writeContents, type PlateRow } from "@server/plates";
 import { dataPath, removeStored, savePicture } from "@server/storage";
-import type { LeftOut, NewPlateInput } from "@shared/api";
+import type { LeftOut, NewPlateInput, PartPaint } from "@shared/api";
 import type { JobState } from "@shared/status";
 
 /*
@@ -30,7 +30,7 @@ export type AgainPart = {
   title: string;
   state: JobState;
   rejected: boolean;
-  paint: { enforce: number[]; block: number[] };
+  paint: PartPaint;
   /** Where each of its copies sat. */
   matrices: number[][];
   /** How many of the job's own copies are still waiting: these count towards the print first. */
@@ -174,6 +174,8 @@ export async function printAgain(plate: PlateRow, adminId: string): Promise<{ id
         material: plate.material,
         colourName: plate.colourName,
         colourHex: plate.colourHex,
+        // Every colour comes along; the part paint goes with the parts (writeContents).
+        filaments: plate.filaments,
         bedType: plate.bedType,
         settings: plate.settings,
         notes: plate.notes,

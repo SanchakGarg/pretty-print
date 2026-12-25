@@ -31,6 +31,11 @@ export type PrintOptions = {
   taskName: string;
   /** ams_mapping index (unit × 4 + slot, HT unit id, 254/255 external), or null for the external spool. */
   amsTray: number | null;
+  /**
+   * A plate of several filaments: the tray of each, in slot order (null: the external spool). Used instead of
+   * `amsTray`. The hotend a filament was given is not sent: the print command's field for it is not known yet.
+   */
+  trays?: Array<number | null>;
   bedType: string;
   bedLevelling: boolean;
   flowCali: boolean;
@@ -80,13 +85,19 @@ const BED: Record<string, string> = {
 };
 
 /** One filament → ams_mapping (index or -1) and ams_mapping2 ({ams_id, slot_id}). */
-function mapping(tray: number | null) {
+function mappingOne(tray: number | null) {
   if (tray == null || tray === 254 || tray === 255) {
     const ext = tray ?? 255;
-    return { useAms: false, ams: [-1], ams2: [{ ams_id: ext, slot_id: 0 }] };
+    return { useAms: false, ams: -1, ams2: { ams_id: ext, slot_id: 0 } };
   }
-  if (tray >= 128) return { useAms: true, ams: [tray], ams2: [{ ams_id: tray, slot_id: 0 }] };
-  return { useAms: true, ams: [tray], ams2: [{ ams_id: Math.floor(tray / 4), slot_id: tray % 4 }] };
+  if (tray >= 128) return { useAms: true, ams: tray, ams2: { ams_id: tray, slot_id: 0 } };
+  return { useAms: true, ams: tray, ams2: { ams_id: Math.floor(tray / 4), slot_id: tray % 4 } };
+}
+
+/** Every filament, in slot order → ams_mapping and ams_mapping2 with one entry each. */
+export function mapping(trays: ReadonlyArray<number | null>) {
+  const each = (trays.length > 0 ? trays : [null]).map(mappingOne);
+  return { useAms: each.some((m) => m.useAms), ams: each.map((m) => m.ams), ams2: each.map((m) => m.ams2) };
 }
 
 /**
@@ -119,7 +130,7 @@ export async function uploadAndPrint(link: PrinterLink, options: PrintOptions) {
   } finally {
     fs.rmSync(copy, { force: true });
   }
-  const map = mapping(options.amsTray);
+  const map = mapping(options.trays ?? [options.amsTray]);
   const ack = await link.command(
     "project_file",
     {

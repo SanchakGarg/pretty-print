@@ -23,8 +23,10 @@ import { reportsFilamentOf } from "@server/filament-sense";
 import { matchTray, trayLabel, type MatchProfile } from "@server/profile-match";
 import { resolveSlice, type SliceChoice } from "@server/profile-resolve";
 import { colourOf } from "@shared/filaments";
+import { filamentsOf } from "@shared/plate-filaments";
 import { settingsColourId } from "@shared/profile-colours";
 import { toBambuOverrides, type PrintSettings } from "@shared/print-settings";
+import type { PlateFilament } from "@shared/api";
 import type { AmsTray } from "@shared/printer-state";
 import type {
   PrinterProfiles,
@@ -147,15 +149,23 @@ export async function sliceChoiceFor(plate: {
   extruder?: number | null;
   material: string;
   colourName: string;
+  colourHex: string;
   settings: PrintSettings;
+  /** Every filament, slot 1 first. Missing: the one the fields above name. */
+  filaments?: PlateFilament[] | null;
 }): Promise<SliceChoice> {
   const [processes, filaments] = await Promise.all([profilesOf(plate.printer.processGroup, "process"), profilesOf(plate.printer.filamentGroup, "filament")]);
   // The colour settings of the filament it really prints with: the loaded spool, unless the plate says otherwise.
-  const trays = plate.spoolColourId ? [] : (await trayViewsFor(plate.printer, filaments)).map((t) => ({ profileName: t.match?.profileName ?? null, colourId: t.match?.colourId ?? null, extruder: t.extruder }));
+  const list = filamentsOf(plate);
+  const trays = list.every((f) => f.spoolColourId) ? [] : (await trayViewsFor(plate.printer, filaments)).map((t) => ({ profileName: t.match?.profileName ?? null, colourId: t.match?.colourId ?? null, extruder: t.extruder }));
+  // Each slot's colour settings: its own choice, else the spool loaded where it prints, else the colour asked for.
+  const colourOfSlot = (f: PlateFilament) => settingsColourId(f.spoolColourId, f.spoolColourId ? [] : trays, f.profile, colourOf(f.material, f.colourName)?.id ?? null, f.extruder ?? null);
+  const [first, ...rest] = list;
   return resolveSlice({
     processName: plate.processPreset,
-    filamentName: plate.filamentPreset,
-    colourId: settingsColourId(plate.spoolColourId, trays, plate.filamentPreset, colourOf(plate.material, plate.colourName)?.id ?? null, plate.extruder ?? null),
+    filamentName: first!.profile,
+    colourId: colourOfSlot(first!),
+    more: rest.map((f) => ({ filamentName: f.profile, colourId: colourOfSlot(f) })),
     processes,
     filaments,
     plateOverrides: toBambuOverrides(plate.settings),

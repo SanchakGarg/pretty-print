@@ -1,7 +1,8 @@
-import { filamentsOf } from "@shared/plate-filaments";
+import { clampColour, filamentsOf, plateSlotsUsed } from "@shared/plate-filaments";
 import { TransactionRollbackError, and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { getLink } from "@server/bambu/monitor";
+import { linkKindOf } from "@server/links/config";
 import { db, type Db } from "@server/db";
 import { jobParts, jobs, plateObjects, plateParts, plates, printers, users, type Job, type JobPart, type Plate, type PlateObject, type PlatePart, type Printer } from "@server/db/schema";
 import { announce } from "@server/events";
@@ -11,8 +12,9 @@ import { partUrls, personOf, versionOf } from "@server/jobs";
 import { sliceChoiceFor } from "@server/profiles";
 import { extruderAreasFor, reachOfSlice } from "@server/reach";
 import { SlicerError, catalogue, slicePlate, type SliceRequest, sliceProgress, slicerHealth } from "@server/slicer";
-import type { NewPlateInput, Person, PlateDetail, PlateView, SendInput, SlicingView } from "@shared/api";
+import type { NewPlateInput, Person, PlateDetail, PlateFilament, PlateView, SendInput, SlicingView } from "@shared/api";
 import { colourOf } from "@shared/filaments";
+import { nozzleCount } from "@shared/nozzles";
 import { machineFor, reportedSizes, reportsNozzleOf, sameSize, sizesOf } from "@shared/nozzle-sizes";
 import { stemOf, tidyPlateName, uniqueNames } from "@shared/plate-name";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -309,12 +311,64 @@ export const heldBy = (plate: { objects: ReadonlyArray<Pick<PlateObject, "partId
   return out;
 };
 
-/** Check a plate's printer and filament before anything is written. */
+/** The most filaments one plate may use (the slicer writes colours up to slot 17). */
+export const MAX_FILAMENTS = 16;
+
+/** Why a plate with several colours cannot go to this printer. */
+const ONE_COLOUR_ONLY = "Only a printer with several nozzles or toolheads can print a plate in more than one colour.";
+
+/**
+ * A plate's filaments as they are stored, or null when the plate names none: slot 1 must be the plate's own
+ * material, profile and colour (they fill the plate's single-colour fields), every colour must be a real
+ * one, and more than one needs a printer with several nozzles or toolheads.
+ */
+export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "filament" | "colourName" | "filamentPreset" | "filaments">): PlateFilament[] | null {
+  const list = input.filaments;
+  if (!list || list.length === 0) return null;
+  if (list.length > MAX_FILAMENTS) throw new HttpError(400, `${MAX_FILAMENTS} colours at most on one plate.`);
+  const first = list[0]!;
+  if (first.material !== input.filament || first.colourName !== input.colourName || first.profile !== input.filamentPreset) {
+    throw new HttpError(400, "The first colour of the plate does not match the plate's own filament. Pick it again.");
+  }
+  if (list.length > 1 && !canPaintColour(printer)) throw new HttpError(409, ONE_COLOUR_ONLY, { filaments: ONE_COLOUR_ONLY });
+  return list.map((f, i) => {
+    // A colour from the list gives its own hex; any other keeps the one it came with (a spool's own colour).
+    const known = colourOf(f.material, f.colourName);
+    if (!known && !/^#[0-9a-f]{6}$/i.test(f.colourHex)) throw new HttpError(400, `Colour ${i + 1} is not a colour we know. Pick it again.`);
+    return { ...f, colourName: known?.name ?? f.colourName, colourHex: known?.hex ?? f.colourHex };
+  });
+}
+
+/** True when the printer has several nozzles or toolheads (an H2C, a U1): the only ones that paint colour. */
+export function canPaintColour(printer: Printer): boolean {
+  const live = getLink(printer.id)?.state;
+  return nozzleCount({ link: linkKindOf(printer), look: printer.look ?? lookOf(printer.brand, printer.model) }, live) >= 2;
+}
+
+/**
+ * The parts as they are stored: colour paint kept in the plate's slots (clamped to its filaments), and
+ * refused when the printer cannot print several colours. A part with no painted slot and base 1 is the
+ * plain one, so it keeps no colour at all.
+ */
+export function checkPaint(printer: Printer, parts: NewPlateInput["parts"], count: number): NewPlateInput["parts"] {
+  const out = parts.map((part) => {
+    const { colour, ...rest } = part.paint;
+    const clamped = clampColour(colour, count);
+    const plain = !clamped || (clamped.base === 1 && Object.keys(clamped.slots).length === 0);
+    return { ...part, paint: plain ? rest : { ...rest, colour: clamped } };
+  });
+  if (plateSlotsUsed(out.map((p) => p.paint)).some((slot) => slot > 1) && !canPaintColour(printer)) throw new HttpError(409, ONE_COLOUR_ONLY);
+  return out;
+}
+
+/** Check a plate's printer, filaments and paint before anything is written; answers them as they are to be stored. */
 export async function resolvePlateInput(input: NewPlateInput) {
   const [printer] = await db.select().from(printers).where(eq(printers.code, input.printerCode)).limit(1);
   if (!printer) throw new HttpError(400, "That printer no longer exists.", { printerCode: "Pick a printer." });
   const colour = colourOf(input.filament, input.colourName);
   if (!colour) throw new HttpError(400, "Pick a colour.", { colourName: "Pick a colour." });
+  const filaments = checkFilaments(printer, input);
+  const parts = checkPaint(printer, input.parts, filaments?.length ?? 1);
   const seen = new Set<string>();
   for (const part of input.parts) {
     if (seen.has(part.partId)) throw new HttpError(400, "A part is on the plate twice. Put all its copies in one place.");
@@ -330,7 +384,7 @@ export async function resolvePlateInput(input: NewPlateInput) {
       throw new HttpError(400, `The ${printer.name} has no ${Number(input.nozzle)} mm nozzle set up.`, { nozzle: "Pick one of the printer's nozzles." });
     }
   }
-  return { printer, colour };
+  return { printer, colour, filaments, parts };
 }
 
 /** What to store as a plate's nozzle: nothing when it is the printer's own, so the plate follows the printer. */
@@ -416,6 +470,15 @@ export const slicedForReal = (plate: Pick<Plate, "demo" | "revision">) => !plate
 const previewing = new Set<string>();
 
 /**
+ * The nozzle or toolhead each filament prints with, in slot order, for a plate of several colours: the one
+ * chosen for it; else the one that feeds its AMS tray (Bambu); else, on a toolchanger, the toolhead of the same number.
+ */
+export function filamentMapOf(plate: Pick<PlateRow, "printer">, list: readonly PlateFilament[]): number[] {
+  const trays = plate.printer.link === "bambu" ? (getLink(plate.printer.id)?.state.trays ?? []) : [];
+  return list.map((f, i) => f.extruder ?? (f.tray != null ? trays.find((t) => t.index === f.tray)?.extruder : undefined) ?? (plate.printer.link === "bambu" ? 0 : i));
+}
+
+/**
  * Slice a plate that is in the "slicing" state and record the outcome. Runs
  * in the background, so nothing here throws. If the plate was edited or
  * moved by hand meanwhile, the newer version stands. A plate that asked to
@@ -447,20 +510,23 @@ export async function runSlice(plateId: string, { keepStatus = false }: { keepSt
     }
     // Mixed sizes on the printer (an H2C with 0.4 mm right and 0.6 mm left): the slicer is told each one.
     const nozzles = reportedSizes(plate.printer.link === "bambu" ? getLink(plate.printer.id)?.state.nozzles : undefined);
+    const list = filamentsOf(plate);
     const request: SliceRequest = {
       objects: plate.items.map(({ part, job, paint }) => ({
         file: part.modelPath,
         name: `${partCode(job.code, part.n)} ${job.title}`,
         transforms: plate.objects.filter((o) => o.partId === part.id).map((o) => o.matrix),
         paint,
-        filament: 1,
+        // The slot the whole part prints in; colour painted on it rides along in `paint`.
+        filament: paint.colour?.base ?? 1,
       })),
       machine,
       engine,
       process: choice.process,
       filaments: choice.filaments,
       filamentOverrides: choice.filamentOverrides,
-      extruder: plate.extruder,
+      // One filament: the nozzle it prints with. Several: each one's, as a map.
+      ...(list.length > 1 ? { filamentMap: filamentMapOf(plate, list) } : { extruder: plate.extruder }),
       ...(nozzles ? { nozzles } : {}),
       bedType: bedTypeOf(plate.bedType),
       overrides: choice.overrides,

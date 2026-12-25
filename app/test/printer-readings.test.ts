@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { activeNozzleOf, funBit, homedOf, keepBothNozzles, nozzlesOf, rangesOf, readingsOf, supportOf, unpackTemp } from "@server/bambu/readings";
+import { activeNozzleOf, funBit, homedOf, hotendsOf, keepBothNozzles, nozzlesOf, rangesOf, readingsOf, supportOf, unpackTemp } from "@server/bambu/readings";
 import type { PrinterState } from "@shared/printer-state";
 import { measuresChamber, tempWords, temperaturesOf } from "@shared/printer-temps";
 
@@ -67,6 +67,7 @@ describe("readingsOf", () => {
         { id: 1, temp: 31, target: 0, diameter: null },
       ],
       activeNozzle: 0,
+      hotends: [],
     });
   });
 
@@ -86,6 +87,7 @@ describe("readingsOf", () => {
       chamberTarget: null,
       nozzles: [],
       activeNozzle: null,
+      hotends: [],
     });
   });
 
@@ -226,5 +228,32 @@ describe("temperaturesOf", () => {
   it("words a reading as now / target °C", () => {
     expect(tempWords({ now: 218, target: 220 })).toBe("218 / 220 °C");
     expect(tempWords({ now: 25, target: null })).toBe("25 °C");
+  });
+});
+
+describe("hotendsOf", () => {
+  it("lists the mounted nozzles and every one in the rack", () => {
+    const print = {
+      device: {
+        nozzle: {
+          info: [
+            { id: 1, diameter: 0.6, type: "HH01", wear: 3 },
+            { id: 0, diameter: 0.4, type: "HS" },
+            { id: 17, diameter: "0.4", type: "HS", wear: 0 },
+            { id: 18, diameter: 0, type: "" },
+            { type: "HS" },
+          ],
+        },
+      },
+    };
+    expect(hotendsOf(print)).toEqual([
+      { id: 0, diameter: 0.4, type: "HS", wear: null, mounted: 0 },
+      { id: 1, diameter: 0.6, type: "HH01", wear: 3, mounted: 1 },
+      { id: 17, diameter: 0.4, type: "HS", wear: 0, mounted: null },
+      { id: 18, diameter: null, type: null, wear: null, mounted: null },
+    ]);
+  });
+  it("is empty without a nozzle list", () => {
+    expect(hotendsOf({ nozzle_diameter: "0.4" })).toEqual([]);
   });
 });

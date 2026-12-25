@@ -13,19 +13,31 @@ import { linkConfigured, linkKindOf } from "@server/links/config";
 import { extractGcode } from "@server/links/gcode-file";
 import { addPlateThumbnails } from "@server/links/gcode-thumbnails";
 import type { OtherLink } from "@server/links/monitor";
-import { getPlateById, runSlice, type PlateRow } from "@server/plates";
+import { filamentMapOf, getPlateById, runSlice, type PlateRow } from "@server/plates";
 import { trayMatchFor } from "@server/profiles";
 import { traySlicedWarning } from "@server/profile-resolve";
 import { appWorkDir, dataPath, removeStored } from "@server/storage";
-import type { SendInput } from "@shared/api";
+import type { PlateFilament, SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
 import { NO_COLOUR_SETTINGS, colourLabel } from "@shared/profile-colours";
-import { sendProblem, sendTarget } from "@shared/nozzles";
+import { nozzleCount, sendProblem, sendTarget } from "@shared/nozzles";
+import { filamentsOf } from "@shared/plate-filaments";
 import { lookOf } from "@shared/printer-look";
 
 /** What a printer reports while it has nothing on: free to start a print. */
 /** The printer states a new print can start from. */
 export const IDLE = new Set(["IDLE", "FINISH", "FAILED"]);
+
+/**
+ * The plate's filaments with what this send chose for each (the tray, nozzle and hotend from the H2C's
+ * table). Nothing chosen: the plate's own. A choice for the wrong number of filaments is turned away.
+ */
+export function chosenFilaments(plate: Pick<PlateRow, "filaments" | "material" | "colourName" | "colourHex" | "filamentPreset" | "spoolColourId" | "amsTray" | "extruder">, options: SendInput): PlateFilament[] {
+  const own = filamentsOf(plate);
+  if (!options.filaments) return own;
+  if (options.filaments.length !== own.length) throw new HttpError(400, "That send does not match the colours on this plate. Open the plate and try again.");
+  return own.map((f, i) => ({ ...f, tray: options.filaments![i]!.tray, extruder: options.filaments![i]!.extruder, hotend: options.filaments![i]!.hotend ?? f.hotend ?? null }));
+}
 
 /**
  * Upload a ready plate's file to its printer and start it. The plate is
@@ -53,24 +65,51 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
   if (!IDLE.has(link.state.gcodeState ?? "IDLE")) throw new HttpError(409, `The ${printer.name} is busy with another print.`);
 
   const view = { ...printer, look: printer.look ?? lookOf(printer.brand, printer.model), link: linkKindOf(printer) };
-  const target = sendTarget(view, plate, options, link.state);
-  const trouble = sendProblem(
-    view,
-    { extruder: target.extruder, material: plate.material, nozzle: plate.nozzle, reach: plate.reach },
-    printer.link === "bambu" ? options.amsTray : null,
-    link.state,
-  );
-  if (trouble) throw new HttpError(409, trouble);
+  const planned = filamentsOf(plate);
+  // Only a Bambu printer is told its nozzle and tray choices; a toolchanger's slots are its toolheads.
+  const picked = printer.link === "bambu" ? chosenFilaments(plate, options) : planned;
+  const several = picked.length > 1;
+  let extruder: number | null;
+  let reslice: boolean;
+  let filaments: PlateFilament[] | null = null;
+  if (options.filaments && printer.link === "bambu" && nozzleCount(view, link.state) >= 2) {
+    // A filament moved to the other nozzle means slicing the plate again for it.
+    const was = filamentMapOf(plate, planned);
+    const now = filamentMapOf(plate, picked);
+    reslice = now.some((n, i) => n !== was[i]);
+    extruder = now[0] ?? null;
+    filaments = picked;
+  } else {
+    const target = sendTarget(view, plate, options, link.state);
+    ({ extruder, reslice } = target);
+    // The nozzle moves in the stored colour too, or the slice would follow the old one.
+    if (reslice && plate.filaments) filaments = planned.map((f, i) => (i === 0 ? { ...f, extruder } : f));
+  }
+  // The first problem any filament has: its nozzle, its tray's material, the size on the nozzle.
+  const map = several ? filamentMapOf(plate, picked) : null;
+  for (const [i, f] of picked.entries()) {
+    const trouble = sendProblem(
+      view,
+      { extruder: map ? (map[i] ?? null) : extruder, material: f.material, nozzle: plate.nozzle, reach: plate.reach },
+      printer.link === "bambu" ? (several ? f.tray : (options.filaments?.[0]?.tray ?? options.amsTray ?? f.tray)) : null,
+      link.state,
+    );
+    if (trouble) throw new HttpError(409, several ? `${trouble} (colour ${i + 1})` : trouble);
+  }
   // Sliced for another nozzle than the one chosen: slice it again for that one, and send once it is ready.
-  if (target.reslice) {
-    await resliceForSend(plate, { ...options, extruder: target.extruder });
+  if (reslice) {
+    await resliceForSend(plate, { ...options, extruder }, filaments);
     return "slicing";
   }
-  const { extruder: _chosen, ...sendOpts } = options;
+  const { extruder: _chosen, filaments: _each, ...sendOpts } = options;
+  // One tray per filament, in slot order; one filament keeps working with `amsTray` as older clients send it.
+  const trays = several ? picked.map((f) => f.tray) : [options.filaments?.[0]?.tray ?? options.amsTray ?? picked[0]!.tray];
+  // What this send chose is kept with the plate, for the plate's page and for printing it again.
+  const keep = options.filaments && printer.link === "bambu" ? picked : null;
 
   const claimed = await db
     .update(plates)
-    .set({ status: "sending", taskName: plate.code, amsTray: options.amsTray, printError: null, sendOptions: null, sendError: null, sentAt: new Date(), progress: null })
+    .set({ status: "sending", taskName: plate.code, amsTray: trays[0] ?? null, ...(keep ? { filaments: keep } : {}), printError: null, sendOptions: null, sendError: null, sentAt: new Date(), progress: null })
     .where(and(eq(plates.id, plate.id), eq(plates.status, "ready")))
     .returning({ id: plates.id });
   if (claimed.length === 0) throw new HttpError(409, "Someone else is already sending this plate.");
@@ -89,6 +128,8 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
       // The pictures the printer shows on its screen, when the plate builder drew them.
       pictures: plate.printPicturePath && plate.printPictureSmallPath ? { large: dataPath(plate.printPicturePath), small: dataPath(plate.printPictureSmallPath) } : null,
       ...sendOpts,
+      amsTray: trays[0] ?? null,
+      trays,
     });
     return "sent";
   } catch (error) {
@@ -107,15 +148,22 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
  * when they agree, or when the printer cannot say what is in the tray.
  */
 export async function sendWarning(plate: PlateRow, options: SendInput): Promise<string | null> {
-  if (plate.printer.link !== "bambu" || options.amsTray == null) return null;
-  const match = await trayMatchFor(plate.printer, options.amsTray);
-  if (!match) return null;
-  const plateColour = colourOf(plate.material, plate.colourName)?.id ?? null;
-  // A plate following the loaded spool, or using no colour settings, was not sliced for one colour.
-  if (!plate.spoolColourId || plate.spoolColourId === NO_COLOUR_SETTINGS) {
-    return traySlicedWarning({ profileName: match.profileName, colourId: null }, { filamentPreset: plate.filamentPreset, colourId: plateColour, colourName: plate.colourName });
+  if (plate.printer.link !== "bambu") return null;
+  const picked = chosenFilaments(plate, options);
+  for (const [i, f] of picked.entries()) {
+    const tray = picked.length > 1 ? f.tray : (options.filaments?.[0]?.tray ?? options.amsTray ?? f.tray);
+    if (tray == null) continue;
+    const match = await trayMatchFor(plate.printer, tray);
+    if (!match) continue;
+    const plateColour = colourOf(f.material, f.colourName)?.id ?? null;
+    // A filament following the loaded spool, or using no colour settings, was not sliced for one colour.
+    const warning =
+      !f.spoolColourId || f.spoolColourId === NO_COLOUR_SETTINGS
+        ? traySlicedWarning({ profileName: match.profileName, colourId: null }, { filamentPreset: f.profile, colourId: plateColour, colourName: f.colourName })
+        : traySlicedWarning({ profileName: match.profileName, colourId: match.colourId }, { filamentPreset: f.profile, colourId: f.spoolColourId, colourName: colourLabel(f.spoolColourId) });
+    if (warning) return picked.length > 1 ? `Colour ${i + 1}: ${warning}` : warning;
   }
-  return traySlicedWarning({ profileName: match.profileName, colourId: match.colourId }, { filamentPreset: plate.filamentPreset, colourId: plate.spoolColourId, colourName: colourLabel(plate.spoolColourId) });
+  return null;
 }
 
 /**
@@ -124,12 +172,14 @@ export async function sendWarning(plate: PlateRow, options: SendInput): Promise<
  * an edit does, keeping the ask in `sendOptions` so `sendQueued` sends it
  * once it is ready. Answers the HTTP error when the plate changed meanwhile.
  */
-async function resliceForSend(plate: PlateRow, options: SendInput) {
+async function resliceForSend(plate: PlateRow, options: SendInput, filaments: PlateFilament[] | null) {
   const moved = await db
     .update(plates)
     .set({
       status: "slicing",
       extruder: options.extruder ?? null,
+      // The colours with the nozzles they were moved to; the slice will follow them.
+      ...(filaments ? { filaments } : {}),
       revision: plate.revision + 1,
       sendOptions: options,
       sendError: null,

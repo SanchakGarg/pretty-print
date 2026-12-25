@@ -32,16 +32,21 @@ export function resolveSlice(input: {
   filaments: SliceProfile[];
   /** The plate's own settings as slicer keys: they win over the profile. */
   plateOverrides: Record<string, string>;
+  /** Filament slots 2, 3… of a plate with several colours, each resolved the same way as the first. */
+  more?: Array<{ filamentName: string; colourId: string | null }>;
 }): SliceChoice {
   const process = input.processes.find((p) => p.name === input.processName);
-  const filament = input.filaments.find((p) => p.name === input.filamentName);
-  const colourId = filament ? profileColourFor(input.colourId, filament.colours.map((c) => c.colourId)) : null;
-  const colour = colourId ? filament!.colours.find((c) => c.colourId === colourId) : undefined;
+  const each = [{ filamentName: input.filamentName, colourId: input.colourId }, ...(input.more ?? [])].map((f) => {
+    const filament = input.filaments.find((p) => p.name === f.filamentName);
+    const colourId = filament ? profileColourFor(f.colourId, filament.colours.map((c) => c.colourId)) : null;
+    const colour = colourId ? filament!.colours.find((c) => c.colourId === colourId) : undefined;
+    return { name: filament?.base ?? f.filamentName, overrides: { ...(filament?.overrides ?? {}), ...(colour?.overrides ?? {}) } };
+  });
   return {
     process: process?.base ?? input.processName,
     overrides: { ...(process?.overrides ?? {}), ...input.plateOverrides },
-    filaments: [filament?.base ?? input.filamentName],
-    filamentOverrides: [{ ...(filament?.overrides ?? {}), ...(colour?.overrides ?? {}) }],
+    filaments: each.map((f) => f.name),
+    filamentOverrides: each.map((f) => f.overrides),
   };
 }
 

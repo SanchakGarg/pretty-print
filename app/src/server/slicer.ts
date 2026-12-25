@@ -2,6 +2,7 @@
  * The client for the slicing worker (slicer/), which wraps the Bambu Studio
  * CLI. Paths are relative to the shared data volume.
  */
+import type { PartPaint } from "@shared/api";
 import type { PrinterBed } from "@shared/geometry/printers";
 
 const SLICER_URL = process.env.SLICER_URL ?? "http://localhost:4400";
@@ -156,7 +157,7 @@ export type SliceRequest = {
     transforms?: number[][];
     /** Older plates: one matrix for every copy. */
     transform?: number[];
-    paint?: { enforce: number[]; block: number[] };
+    paint?: PartPaint;
     copies?: number;
     filament?: number;
   }>;
@@ -169,6 +170,11 @@ export type SliceRequest = {
   filamentOverrides?: Array<Record<string, string | string[]>>;
   /** The nozzle or toolhead it prints with (the printer's own index from 0); null for the default. */
   extruder?: number | null;
+  /**
+   * Several filaments: per slot (counted from 1), the printer's own nozzle or toolhead index it prints with
+   * (H2: 0 right, 1 left; U1: toolhead index). Used instead of `extruder`.
+   */
+  filamentMap?: number[];
   /**
    * Each nozzle's size as the printer reports it, by its own index ("0.4" right, "0.6" left on an H2C), when
    * they differ: Bambu Studio is given them all (nozzle_diameter), as it is once synced with the printer.

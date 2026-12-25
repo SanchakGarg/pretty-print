@@ -18,6 +18,7 @@ import {
   getPlate,
   getPlateById,
   heldBy,
+  MAX_FILAMENTS,
   inTransaction,
   insertPlate,
   listPlates,
@@ -37,7 +38,7 @@ import {
 import { printAgain } from "@server/print-again";
 import { IDLE, sendPlate, sendWarning } from "@server/send-plate";
 import { dataPath, removeStored, savePicture } from "@server/storage";
-import type { AfterSave, ControlInput, NewPlateInput, NewPlatesInput, PlateRename, PlateStatusInput, PrintAgainResult, SendInput, SendResult, SliceInput } from "@shared/api";
+import type { AfterSave, ColourPaint, ControlInput, NewPlateInput, NewPlatesInput, PlateFilament, PlateRename, PlateStatusInput, PrintAgainResult, SendInput, SendResult, SliceInput } from "@shared/api";
 import { FILAMENT_IDS } from "@shared/filaments";
 import { BED_TYPES, DEFAULT_BED_TYPE, PrintSettingsSchema } from "@shared/print-settings";
 import { PLATE_COUNTS_AS } from "@shared/progress";
@@ -45,14 +46,36 @@ import { EDITABLE_PLATE_STATUSES, PLATE_STATUSES, SETTABLE_PLATE_STATUSES, type 
 
 const Triangles = z.array(z.number().int().nonnegative()).max(2_000_000);
 const MAX_OBJECTS = 200;
+const SLOT = z.number().int().min(1).max(MAX_FILAMENTS);
+const Tray = z.number().int().min(0).max(255).nullable();
+
+/** One filament of a plate; the plate's slots are counted from 1. */
+const Filament = z.object({
+  material: z.enum(FILAMENT_IDS, "Pick a material."),
+  colourName: z.string().min(1, "Pick a colour.").max(80),
+  colourHex: z.string().max(9),
+  profile: z.string().min(1).max(200),
+  spoolColourId: z.string().trim().max(40).nullish(),
+  tray: Tray,
+  extruder: z.number().int().min(0).max(7).nullable(),
+  hotend: z.number().int().min(0).max(1000).nullish(),
+}) satisfies z.ZodType<PlateFilament, unknown>;
+
+/** Colour painted on a part: its base slot and the triangles painted in other slots ("2": [...]). */
+const ColourPaintInput = z.object({
+  base: SLOT,
+  slots: z.record(z.string().regex(/^[1-9]\d?$/, "A colour slot is a whole number from 1."), Triangles).refine((slots) => Object.keys(slots).every((k) => Number(k) <= MAX_FILAMENTS), "That is more colours than a plate can have."),
+}) satisfies z.ZodType<ColourPaint, unknown>;
 
 const Send = z.object({
-  /** ams_mapping index (unit × 4 + slot, 254 external), or null for no AMS. */
-  amsTray: z.number().int().min(0).max(255).nullable(),
+  /** ams_mapping index (unit × 4 + slot, 254 external), or null for no AMS: the first filament's, and what older clients send. */
+  amsTray: Tray.default(null),
   bedLevelling: z.boolean(),
   flowCali: z.boolean(),
   timelapse: z.boolean(),
   extruder: z.number().int().min(0).max(7).nullish(),
+  /** One per plate filament, in slot order: the tray, nozzle and hotend each one is sent with. */
+  filaments: z.array(z.object({ tray: Tray, extruder: z.number().int().min(0).max(7).nullable(), hotend: z.number().int().min(0).max(1000).nullish() })).max(MAX_FILAMENTS).optional(),
 }) satisfies z.ZodType<SendInput, unknown>;
 
 const PlateInput = z
@@ -68,6 +91,8 @@ const PlateInput = z
       .nullish(),
     filament: z.enum(FILAMENT_IDS, "Pick a material."),
     colourName: z.string().min(1, "Pick a colour."),
+    /** Every filament, slot 1 first (several only for a printer with several nozzles or toolheads). */
+    filaments: z.array(Filament).min(1).max(MAX_FILAMENTS).optional(),
     bedType: z.enum(BED_TYPES).catch(DEFAULT_BED_TYPE),
     settings: PrintSettingsSchema,
     notes: z.string().trim().max(1000).default(""),
@@ -75,7 +100,7 @@ const PlateInput = z
       .array(
         z.object({
           partId: z.uuid(),
-          paint: z.object({ enforce: Triangles, block: Triangles }),
+          paint: z.object({ enforce: Triangles, block: Triangles, colour: ColourPaintInput.optional() }),
           matrices: z.array(z.array(z.number().finite()).length(16)).min(1, "Every part needs at least one copy.").max(MAX_OBJECTS),
           /** The last this many of `matrices` are extra copies (reprints). */
           extras: z.number().int().nonnegative().optional(),
@@ -228,6 +253,8 @@ export const plateRoutes = new Hono()
     const data = await body(c, NewPlates);
     const admin = await viewer(c);
     const resolved = await Promise.all(data.plates.map(resolvePlateInput));
+    // A plate on a printer with several nozzles may hold several colours: it is one plate, never split here.
+    for (const [i, plate] of data.plates.entries()) plate.parts = resolved[i]!.parts;
     const ids = await inTransaction(async (tx) => {
       await ownPartsOnly(tx, admin, data.plates.flatMap((p) => p.parts.map((part) => part.partId)));
       for (const plate of data.plates) plate.parts = await doneAsExtras(tx, plate.parts);
@@ -235,7 +262,7 @@ export const plateRoutes = new Hono()
       const names = await namesFor(tx, data.plates.map((p) => p.name));
       const made: string[] = [];
       for (const [i, input] of data.plates.entries()) {
-        const { printer, colour } = resolved[i]!;
+        const { printer, colour, filaments } = resolved[i]!;
         const row = await insertPlate(tx, {
           ...afterSave(input),
           ...(input.after === "send" ? { sentBy: admin.id } : {}),
@@ -244,12 +271,13 @@ export const plateRoutes = new Hono()
           createdBy: admin.id,
           processPreset: input.processPreset,
           filamentPreset: input.filamentPreset,
-          spoolColourId: input.spoolColourId || null,
-          extruder: input.extruder ?? null,
+          spoolColourId: input.spoolColourId || filaments?.[0]?.spoolColourId || null,
+          extruder: input.extruder ?? filaments?.[0]?.extruder ?? null,
           nozzle: nozzleOf(printer, input.nozzle),
           material: input.filament,
           colourName: colour.name,
           colourHex: colour.hex,
+          filaments,
           bedType: input.bedType,
           settings: input.settings,
           notes: input.notes,
@@ -282,7 +310,8 @@ export const plateRoutes = new Hono()
     const me = await viewer(c);
     const input = await body(c, PlateInput);
     if (input.after === "send" && plate.demo) throw new HttpError(409, DEMO_NEVER_SENT);
-    const { printer, colour } = await resolvePlateInput(input);
+    const { printer, colour, filaments, parts } = await resolvePlateInput(input);
+    input.parts = parts;
     await inTransaction(async (tx) => {
       const locked = await lock(tx, plate.id);
       if (!editable(locked.status)) throw new HttpError(409, "It was taken apart a moment ago, so it cannot be changed.");
@@ -305,12 +334,13 @@ export const plateRoutes = new Hono()
           printerId: printer.id,
           processPreset: input.processPreset,
           filamentPreset: input.filamentPreset,
-          spoolColourId: input.spoolColourId || null,
-          extruder: input.extruder ?? null,
+          spoolColourId: input.spoolColourId || filaments?.[0]?.spoolColourId || null,
+          extruder: input.extruder ?? filaments?.[0]?.extruder ?? null,
           nozzle: nozzleOf(printer, input.nozzle),
           material: input.filament,
           colourName: colour.name,
           colourHex: colour.hex,
+          filaments,
           bedType: input.bedType,
           settings: input.settings,
           notes: input.notes,
