@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import type { RunView } from "@shared/history";
 import { dayIn } from "@shared/history-stats";
 import { useHistory } from "@client/lib/history";
-import { Button, ButtonLink } from "@client/ui/button";
+import { Button } from "@client/ui/button";
 import { DataTable } from "@client/ui/data-table";
 import { EmptyState } from "@client/ui/scene";
 import { Page } from "@client/ui/shell";
@@ -20,6 +20,9 @@ import { Toolbar } from "./toolbar";
 import { rangeLine } from "./words";
 
 const NO_ROWS: RunView[] = [];
+
+/** The wrap's cards only load once someone opens it. */
+const WrappedDialog = lazy(() => import("@client/pages/wrapped/dialog"));
 
 /** Durations of prints still going tick on between live updates. */
 function useNow(every = 30_000) {
@@ -52,6 +55,25 @@ export default function History() {
   const now = useNow();
   const columns = useMemo(() => historyColumns(now), [now]);
   const top = useRef<HTMLDivElement>(null);
+
+  // Opened from the button, Back closes the wrap; opened from a link, closing just drops it from the address.
+  const openedHere = useRef(false);
+  const [wrapLoaded, setWrapLoaded] = useState(params.wrapped != null);
+  const openWrapped = () => {
+    openedHere.current = true;
+    setWrapLoaded(true);
+    set({ wrapped: "now" });
+  };
+  const closeWrapped = () => {
+    if (openedHere.current) {
+      openedHere.current = false;
+      navigate(-1);
+    } else set({ wrapped: null }, { replace: true });
+  };
+  useEffect(() => {
+    if (params.wrapped != null) setWrapLoaded(true);
+    else openedHere.current = false;
+  }, [params.wrapped]);
 
   // A page past the end (the list shrank, or an old link): go to the last one.
   useEffect(() => {
@@ -99,9 +121,9 @@ export default function History() {
       scene="prints"
       wide
       actions={
-        <ButtonLink to="/wrapped" kind="main" icon="sparkle">
+        <Button kind="main" icon="sparkle" onClick={openWrapped} aria-haspopup="dialog">
           Wrapped {dayIn(new Date()).slice(0, 4)}
-        </ButtonLink>
+        </Button>
       }
     >
       {!(history.error && !history.data) && <HistoryStatsSection query={statsQuery} />}
@@ -156,6 +178,12 @@ export default function History() {
             </div>
           )}
         </div>
+      )}
+
+      {wrapLoaded && (
+        <Suspense fallback={null}>
+          <WrappedDialog open={params.wrapped != null} year={params.wrapped === "now" ? null : params.wrapped} onYear={(y) => set({ wrapped: y }, { replace: true })} onClose={closeWrapped} />
+        </Suspense>
       )}
 
       <RunDrawer id={params.run} seed={rows.find((r) => r.id === params.run)} onClose={() => set({ run: null }, { replace: true })} />

@@ -605,7 +605,7 @@ function PosterStat({ label, value, wide }: { label: string; value: string; wide
   );
 }
 
-export function ShareCard({ w, onReplay }: { w: WrappedYear; onReplay: () => void }) {
+export function ShareCard({ w, onReplay, onDone }: { w: WrappedYear; onReplay: () => void; onDone: () => void }) {
   const toast = useToast();
   const t = w.totals;
   const approx = t.gramsEstimated > 0 && t.grams > 0 ? "≈" : "";
@@ -661,9 +661,9 @@ export function ShareCard({ w, onReplay }: { w: WrappedYear; onReplay: () => voi
             <Button kind="plain" icon="refresh" onClick={onReplay}>
               Replay
             </Button>
-            <ButtonLink to="/history" kind="plain" icon="clock">
-              History
-            </ButtonLink>
+            <Button kind="plain" icon="clock" onClick={onDone}>
+              Back to history
+            </Button>
             <ButtonLink to="/printers" kind="plain" icon="printer">
               Printers
             </ButtonLink>

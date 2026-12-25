@@ -1,5 +1,6 @@
 /**
- * Admins: the year in review, Spotify-Wrapped style. A deck of hand-drawn
+ * Admins: the year in review, Spotify-Wrapped style, in a big box over the
+ * History page. A deck of hand-drawn
  * cards you step through with the buttons, the progress bars, the arrow
  * keys or a swipe: the headline numbers, the months, the printers' race,
  * a spotlight for each printer, the makerspace's type for the year, the
@@ -9,9 +10,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 
 import type { WrappedYear } from "@shared/wrapped";
 import { useWrapped } from "@client/lib/history";
-import { Button, ButtonLink } from "@client/ui/button";
+import { Button } from "@client/ui/button";
+import { Dialog } from "@client/ui/overlay";
 import { EmptyState } from "@client/ui/scene";
-import { Page } from "@client/ui/shell";
 import { Skeleton } from "@client/ui/surface";
 
 import { AwardsCard, CoverCard, NumbersCard, RaceCard, RhythmCard, ShareCard, SpotlightCard, TypeCard } from "./cards";
@@ -23,13 +24,14 @@ type Direction = "next" | "prev";
 /** Where the deck's handlers read the current spot from, so `go` stays the same function all deck long. */
 type Spot = { at: number; count: number };
 
-function Deck({ w }: { w: WrappedYear }) {
+function Deck({ w, onDone }: { w: WrappedYear; onDone: () => void }) {
   const [index, setIndex] = useState(0);
   const [dir, setDir] = useState<Direction>("next");
   const spot = useRef<Spot>({ at: 0, count: 0 });
   const jumps = useRef<Map<string, number>>(new Map());
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
   const swiped = useRef(false);
+  const deck = useRef<HTMLElement>(null);
 
   const go = useCallback((to: number) => {
     const { at, count } = spot.current;
@@ -68,22 +70,25 @@ function Deck({ w }: { w: WrappedYear }) {
 
     list.push({ id: "type", label: "Our type this year", body: <TypeCard w={w} /> });
     if (w.awards.length) list.push({ id: "awards", label: "Awards season", body: <AwardsCard w={w} onJump={jumpTo} /> });
-    list.push({ id: "share", label: "Share the wrap", body: <ShareCard w={w} onReplay={replay} /> });
+    list.push({ id: "share", label: "Share the wrap", body: <ShareCard w={w} onReplay={replay} onDone={onDone} /> });
     return list;
-  }, [w, start, jumpTo, replay]);
+  }, [w, start, jumpTo, replay, onDone]);
 
   const total = cards.length;
   const at = Math.max(0, Math.min(index, total - 1));
   const card = cards[at]!;
   spot.current = { at, count: total };
 
-  // Arrow keys walk the deck, unless you are typing, choosing a year, or a menu or dialog is open.
+  // Arrow keys walk the deck, unless you are typing, or a menu or another dialog sits on top of the wrap's own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const el = event.target instanceof HTMLElement ? event.target : null;
       if (el && (el.isContentEditable || el.closest("input, textarea, select, [contenteditable='true']"))) return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (document.querySelector('[role="menu"]')) return;
+      const boxes = document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+      const top = boxes[boxes.length - 1];
+      if (top && !top.contains(deck.current)) return;
       if (event.key === "ArrowRight") go(spot.current.at + 1);
       else if (event.key === "ArrowLeft") go(spot.current.at - 1);
       else if (event.key === "Home") go(0);
@@ -123,7 +128,7 @@ function Deck({ w }: { w: WrappedYear }) {
   };
 
   return (
-    <section aria-roledescription="carousel" aria-label={`Pretty Print Wrapped ${w.year}`} className="px px-card relative overflow-hidden">
+    <section ref={deck} aria-roledescription="carousel" aria-label={`Pretty Print Wrapped ${w.year}`} className="relative -mx-6 -mb-5 overflow-hidden">
       {/* the progress bars: one per card, click one to jump to it */}
       <div className="flex items-center gap-1.5 border-b-2 border-rule px-4 pt-1.5 sm:gap-2 sm:px-6">
         {cards.map((c, i) => (
@@ -164,7 +169,7 @@ function Deck({ w }: { w: WrappedYear }) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3 border-t-2 border-rule px-4 py-3 sm:px-6">
+      <div className="flex items-center justify-between gap-3 border-t-2 border-dashed border-rule bg-well px-4 py-3 sm:px-6">
         <Button kind="plain" icon="left" onClick={() => go(at - 1)} disabled={at === 0}>
           Back
         </Button>
@@ -187,7 +192,7 @@ function Deck({ w }: { w: WrappedYear }) {
 
 function DeckSkeleton() {
   return (
-    <div className="px px-card flex flex-col gap-6 p-5 sm:p-7" aria-busy="true">
+    <div className="flex flex-col gap-6 pt-2" aria-busy="true">
       <span role="status" className="sr-only">
         Wrapping up the year
       </span>
@@ -214,90 +219,73 @@ function DeckSkeleton() {
   );
 }
 
-export default function Wrapped() {
-  // null asks the server for the current year in the makerspace's own time.
-  const [year, setYear] = useState<number | null>(null);
-  const query = useWrapped(year);
+/**
+ * The wrap, over whatever page opened it. `year` null asks the server for the
+ * current year in the makerspace's own time.
+ */
+export default function WrappedDialog({ open, year, onYear, onClose }: { open: boolean; year: number | null; onYear: (year: number) => void; onClose: () => void }) {
+  const query = useWrapped(year, open);
   const data = query.data;
   const otherYears = data ? data.availableYears.filter((y) => y !== data.year) : [];
 
+  const years =
+    data && data.availableYears.length > 1 ? (
+      <div role="group" aria-label="Pick a year" className="flex flex-wrap items-center gap-1.5">
+        {data.availableYears.map((y) => (
+          <Button
+            key={y}
+            size="s"
+            kind={data.year === y ? "main" : "plain"}
+            aria-pressed={data.year === y}
+            onClick={() => {
+              if (y !== data.year) onYear(y);
+            }}
+          >
+            {y}
+          </Button>
+        ))}
+      </div>
+    ) : undefined;
+
   return (
-    <Page
-      kicker="Year in review"
-      title={data ? `Wrapped ${data.year}` : "Wrapped"}
-      lead="A look back at the makerspace's printers: the prints, the filament, the late nights, and the machines that made it all happen."
-      scene="printers"
-      wide
-      actions={
-        <>
-          {data && data.availableYears.length > 1 && (
-            <div role="group" aria-label="Pick a year" className="flex flex-wrap items-center gap-1.5">
-              {data.availableYears.map((y) => (
-                <Button
-                  key={y}
-                  size="s"
-                  kind={data.year === y ? "main" : "plain"}
-                  aria-pressed={data.year === y}
-                  onClick={() => {
-                    if (y !== data.year) setYear(y);
-                  }}
-                >
-                  {y}
-                </Button>
-              ))}
-            </div>
-          )}
-          <ButtonLink to="/history" kind="plain" icon="clock">
-            History
-          </ButtonLink>
-        </>
-      }
-    >
+    <Dialog open={open} onClose={onClose} title={data ? `Wrapped ${data.year}` : "Wrapped"} actions={years} width="60rem">
       {!data && query.isPending ? (
         <DeckSkeleton />
       ) : !data && query.error ? (
-        <div className="px px-card">
-          <EmptyState
-            art="error"
-            title="The wrap did not load"
-            action={
-              <Button icon="refresh" onClick={() => query.refetch()}>
-                Try again
-              </Button>
-            }
-          >
-            {query.error instanceof Error ? query.error.message : "Something went wrong on the way to the year in review."}
-          </EmptyState>
-        </div>
+        <EmptyState
+          art="error"
+          title="The wrap did not load"
+          action={
+            <Button icon="refresh" onClick={() => query.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {query.error instanceof Error ? query.error.message : "Something went wrong on the way to the year in review."}
+        </EmptyState>
       ) : !data ? null : data.totals.prints === 0 ? (
-        <div className="px px-card">
-          <EmptyState
-            art="no-prints"
-            title={`No prints in ${data.year} yet`}
-            action={
-              otherYears.length > 0 ? (
-                <div className="flex flex-wrap justify-center gap-2">
-                  {otherYears.map((y, i) => (
-                    <Button key={y} kind={i === 0 ? "main" : "plain"} icon="sparkle" onClick={() => setYear(y)}>
-                      See {y}
-                    </Button>
-                  ))}
-                </div>
-              ) : (
-                <ButtonLink to="/printers" kind="main" icon="printer">
-                  Go to printers
-                </ButtonLink>
-              )
-            }
-          >
-            {otherYears.length > 0
-              ? "Nothing was printed in this year. Try another year, or come back once a plate has been through a printer."
-              : "Once a printer finishes a job, its year starts filling up here: prints, hours, filament and superlatives."}
-          </EmptyState>
-        </div>
+        <EmptyState
+          art="no-prints"
+          title={`No prints in ${data.year} yet`}
+          action={
+            otherYears.length > 0 ? (
+              <div className="flex flex-wrap justify-center gap-2">
+                {otherYears.map((y, i) => (
+                  <Button key={y} kind={i === 0 ? "main" : "plain"} icon="sparkle" onClick={() => onYear(y)}>
+                    See {y}
+                  </Button>
+                ))}
+              </div>
+            ) : undefined
+          }
+        >
+          {otherYears.length > 0
+            ? "Nothing was printed in this year. Try another year, or come back once a plate has been through a printer."
+            : "Once a printer finishes a job, its year starts filling up here: prints, hours, filament and superlatives."}
+        </EmptyState>
       ) : (
-        <Deck key={data.year} w={data} />
+        <Deck key={data.year} w={data} onDone={onClose} />
       )}
-    </Page>
+    </Dialog>
   );
 }

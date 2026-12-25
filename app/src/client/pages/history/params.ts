@@ -7,7 +7,7 @@ import { RUN_STATUSES, type HistoryQuery, type RunSource, type RunStatus } from 
 /*
  * What the history shows lives in the address bar, so reload and Back keep it:
  * ?q=gear&printer=PR-1&status=printed&filament=PLA&source=printer&from=2026-12-01&to=2026-12-23&page=2&run=abc
- * Empty values are left out.
+ * Empty values are left out. ?wrapped=1 opens this year's wrap over the page, ?wrapped=2025 an older one.
  */
 
 export type HistoryParams = {
@@ -23,7 +23,15 @@ export type HistoryParams = {
   page: number;
   /** The outside run whose drawer is open. */
   run: string | null;
+  /** The wrap open over the page: this year's ("now"), or a year's. */
+  wrapped: "now" | number | null;
 };
+
+function readWrapped(v: string | null): HistoryParams["wrapped"] {
+  if (!v) return null;
+  const year = Number(v);
+  return Number.isInteger(year) && year >= 2000 && year <= 2999 ? year : "now";
+}
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (v: string | null) => (v && DAY.test(v) ? v : null);
@@ -42,6 +50,7 @@ export function readHistoryParams(sp: URLSearchParams): HistoryParams {
     to: day(sp.get("to")),
     page: Math.max(1, Math.floor(Number(sp.get("page")) || 1)),
     run: sp.get("run") || null,
+    wrapped: readWrapped(sp.get("wrapped")),
   };
 }
 
@@ -57,10 +66,11 @@ export function writeHistoryParams(p: HistoryParams): URLSearchParams {
   if (p.to) out.set("to", p.to);
   if (p.page > 1) out.set("page", String(p.page));
   if (p.run) out.set("run", p.run);
+  if (p.wrapped != null) out.set("wrapped", p.wrapped === "now" ? "1" : String(p.wrapped));
   return out;
 }
 
-/** What to ask the server for: everything but the open drawer. */
+/** What to ask the server for: everything but the open drawer and wrap. */
 export function historyQuery(p: HistoryParams): HistoryQuery {
   return {
     q: p.q.trim() || undefined,

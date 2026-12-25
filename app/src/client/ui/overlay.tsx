@@ -95,6 +95,7 @@ export function Dialog({
   footer,
   wide,
   width,
+  actions,
 }: {
   open: boolean;
   onClose: () => void;
@@ -102,6 +103,8 @@ export function Dialog({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** Controls beside the title, before the close button. */
+  actions?: ReactNode;
   /** A width of its own, e.g. "40rem", between the plain and the wide box. */
   width?: string;
 }) {
@@ -124,6 +127,7 @@ export function Dialog({
                   >
                     <div className="flex items-start justify-between gap-4 px-6 pb-2 pt-5">
                       <Base.Title className="font-hand text-[1.5rem] leading-tight">{title}</Base.Title>
+                      {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
                       <Base.Close asChild>
                         <IconButton icon="x" label="Close" className="-mr-2 -mt-1" />
                       </Base.Close>
