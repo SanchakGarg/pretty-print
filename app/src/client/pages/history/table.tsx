@@ -87,7 +87,7 @@ export function RunStatus({ run }: { run: RunView }) {
 function PrintName({ run }: { run: RunView }) {
   const file = !run.plateCode && !fileAddsNothing(run.name, run.file) ? run.file : null;
   return (
-    <span className="flex w-[12.5rem] max-w-[12.5rem] flex-col items-start gap-0.5 xl:w-[18rem] xl:max-w-[18rem]">
+    <span className="flex w-[9.5rem] max-w-[9.5rem] flex-col items-start gap-0.5 xl:w-[18rem] xl:max-w-[18rem]">
       <Tip text={run.name}>
         <span className="block max-w-full truncate font-semibold leading-snug">{run.name}</span>
       </Tip>
@@ -105,10 +105,17 @@ function PrintName({ run }: { run: RunView }) {
 /** Whose print: their creatures and the first one's first name, and who sent it underneath when that is someone else. */
 function Who({ run }: { run: RunView }) {
   const people = run.people.length ? run.people : run.sentBy ? [run.sentBy] : [];
-  if (people.length === 0) return <span className="whitespace-nowrap text-faint">On the printer</span>;
+  if (people.length === 0)
+    return (
+      <span className="text-faint">
+        <span className="inline-block max-w-[5.5rem] leading-snug xl:hidden">On the printer</span>
+        <span className="max-xl:hidden" aria-label="No one">—</span>
+      </span>
+    );
   const shown = people.slice(0, 3);
   const names = people.map((p) => p.name).join(", ");
-  const sender = run.sentBy && run.people.length > 0 && !run.people.some((p) => p.id === run.sentBy!.id) ? run.sentBy : null;
+  // Who sent it, under the owners on screens too narrow for the Sent by column.
+  const sender = run.people.length > 0 ? run.sentBy : null;
   const more = people.length - 1;
   return (
     <span className="flex flex-col gap-0.5">
@@ -122,7 +129,7 @@ function Who({ run }: { run: RunView }) {
               </span>
             ))}
           </span>
-          <span aria-hidden className="ml-2 max-w-[6.5rem] truncate">
+          <span aria-hidden className="ml-2 max-w-[5.5rem] truncate">
             {firstName(people[0]!.name)}
           </span>
           {more > 0 && (
@@ -133,10 +140,23 @@ function Who({ run }: { run: RunView }) {
         </span>
       </Tip>
       {sender && (
-        <Tip text={`Sent to the printer by ${sender.name}`}>
-          <span className="max-w-[9rem] truncate text-[0.76rem] text-faint">sent by {firstName(sender.name)}</span>
-        </Tip>
+        <span className="max-w-[7rem] truncate text-[0.76rem] text-faint xl:hidden" title={`Sent to the printer by ${sender.name}`}>
+          sent by {firstName(sender.name)}
+        </span>
       )}
+    </span>
+  );
+}
+
+/** Who sent the plate to the printer, or that it was started on the printer itself. */
+function SentBy({ run }: { run: RunView }) {
+  if (!run.sentBy) return <span className="whitespace-nowrap text-faint">{run.source === "printer" ? "On the printer" : "—"}</span>;
+  return (
+    <span className="flex items-center gap-2 whitespace-nowrap" title={run.sentBy.name}>
+      <span aria-hidden className="grid place-items-center rounded-full bg-card">
+        <Creature seed={run.sentBy.id} size={22} still />
+      </span>
+      <span className="max-w-[7rem] truncate">{firstName(run.sentBy.name)}</span>
     </span>
   );
 }
@@ -179,6 +199,7 @@ export function historyColumns(now: number): Column<RunView>[] {
   return [
     { key: "print", header: "Print", cell: (r) => <PrintName run={r} /> },
     { key: "who", header: "Who", cell: (r) => <Who run={r} /> },
+    { key: "sent", header: "Sent by", wide: true, cell: (r) => <SentBy run={r} /> },
     {
       key: "printer",
       header: "Printer",
@@ -187,7 +208,7 @@ export function historyColumns(now: number): Column<RunView>[] {
           to={`/printers/${encodeURIComponent(r.printer.code)}`}
           onClick={(e) => e.stopPropagation()}
           title={r.printer.name}
-          className="inline-flex max-w-[9rem] items-center gap-1.5 whitespace-nowrap text-text hover:text-link hover:underline"
+          className="inline-flex max-w-[7.5rem] items-center gap-1.5 whitespace-nowrap text-text hover:text-link hover:underline"
         >
           <PixelIcon name="printer" size={14} className="shrink-0 text-quiet" />
           <span className="truncate">{r.printer.name}</span>
@@ -206,12 +227,6 @@ export function historyColumns(now: number): Column<RunView>[] {
           <RunAlertsMark run={r} />
         </span>
       ),
-    },
-    {
-      key: "open",
-      header: <span className="sr-only">Open</span>,
-      width: "2rem",
-      cell: () => <PixelIcon name="right" size={14} className="text-faint opacity-0 transition-opacity group-hover:opacity-100" />,
     },
   ];
 }
