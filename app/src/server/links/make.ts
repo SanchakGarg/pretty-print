@@ -1,6 +1,7 @@
 import { PrinterLink } from "@server/bambu/link";
+import { PretendLink } from "@server/bambu/pretend";
 
-import { linkConfigKey, linkKindOf, type LinkRow } from "./config";
+import { isPretend, linkConfigKey, linkKindOf, type LinkRow } from "./config";
 import { MoonrakerLink } from "./moonraker";
 import { PrusaLinkLink } from "./prusalink";
 import type { Link } from "./types";
@@ -15,6 +16,8 @@ export function makeLink(p: LinkRow): AnyLink | null {
   if (!linkConfigKey(p)) return null;
   switch (linkKindOf(p)) {
     case "bambu":
+      // A test machine's made-up printer: two nozzles on the H2 series.
+      if (isPretend(p)) return new PretendLink({ twoNozzles: /\bH2/i.test(p.model ?? ""), nozzle: Number(p.nozzle) || 0.4 });
       return new PrinterLink({
         host: p.host!,
         serial: p.serial!,

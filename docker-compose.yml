@@ -63,6 +63,11 @@ services:
       # Starts blank: only the base admin and member accounts and the printers.
       # Set SEED_DEMO=1 to fill an empty database with demo people, jobs and plates.
       SEED_DEMO: ${SEED_DEMO:-0}
+      # Test machines only: 1 puts a made-up printer behind each Bambu printer
+      # that has no address, so Send to print can be tried with no printer.
+      # Nothing is uploaded; the pretend print finishes after PRETEND_PRINT_MINUTES.
+      PRETEND_PRINTERS: ${PRETEND_PRINTERS:-0}
+      PRETEND_PRINT_MINUTES: ${PRETEND_PRINT_MINUTES:-4}
       # Security (see SECURITY.md). The key that seals printer secrets lives in
       # the host's .env, never in the database or a volume. No default on purpose:
       # without it the app refuses to start. Make one: openssl rand -base64 32

@@ -9,7 +9,7 @@ import { db } from "@server/db";
 import { plates } from "@server/db/schema";
 import { announce } from "@server/events";
 import { HttpError } from "@server/http";
-import { linkKindOf } from "@server/links/config";
+import { linkConfigured, linkKindOf } from "@server/links/config";
 import { extractGcode } from "@server/links/gcode-file";
 import { addPlateThumbnails } from "@server/links/gcode-thumbnails";
 import type { OtherLink } from "@server/links/monitor";
@@ -46,7 +46,7 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
   if (printer.link === "none" || !["bambu", "moonraker", "prusalink"].includes(printer.link)) {
     throw new HttpError(409, `${printer.name} is not connected. Download the G-code from the plate page and print it from a card.`);
   }
-  if (printer.link === "bambu" && (!printer.host || !printer.accessCode || !printer.serial)) throw new HttpError(409, `The ${printer.name} is not set up yet. Add its details on the Printers page.`);
+  if (printer.link === "bambu" && !linkConfigured(printer)) throw new HttpError(409, `The ${printer.name} is not set up yet. Add its details on the Printers page.`);
   if (printer.link !== "bambu" && (!printer.host || (printer.link === "prusalink" && !printer.apiKey))) throw new HttpError(409, `The ${printer.name} is not set up yet. Add its details on the Printers page.`);
   const link = getLink(printer.id);
   if (!link || link.state.connection !== "online") throw new HttpError(409, `The ${printer.name} is not answering right now.`);
@@ -81,8 +81,8 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
       return "sent";
     }
     await uploadAndPrint(link, {
-      host: printer.host!,
-      accessCode: printer.accessCode!,
+      host: printer.host ?? "",
+      accessCode: printer.accessCode ?? "",
       localFile: dataPath(plate.outputPath),
       taskName: plate.code,
       bedType: plate.bedType,

@@ -114,7 +114,8 @@ export async function uploadAndPrint(link: PrinterLink, options: PrintOptions) {
   const copy = path.join(appWorkDir(), `send-${crypto.randomUUID()}.gcode.3mf`);
   try {
     const file = (options.pictures && withPictures(options.localFile, options.pictures, copy)) || options.localFile;
-    await uploadToPrinter(options.host, options.accessCode, file, remoteName);
+    // A made-up printer (test machines) has nowhere to put the file: it only hears the start command.
+    if (!link.pretend) await uploadToPrinter(options.host, options.accessCode, file, remoteName);
   } finally {
     fs.rmSync(copy, { force: true });
   }

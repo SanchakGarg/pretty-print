@@ -105,10 +105,12 @@ export type Ack = { result: string; reason?: string; errCode?: number };
 
 export class PrinterLink {
   readonly kind = "bambu" as const;
+  /** A made-up printer for test machines (see pretend.ts): nothing is uploaded to it. */
+  readonly pretend: boolean = false;
   private client: MqttClient | null = null;
   private report: Json = {};
   private pushTimer: ReturnType<typeof setInterval> | null = null;
-  private listeners = new Set<(state: PrinterState) => void>();
+  protected listeners = new Set<(state: PrinterState) => void>();
   state: PrinterState = {
     connection: "connecting",
     error: null,
@@ -248,7 +250,7 @@ export class PrinterLink {
     this.publish({ pushing: { sequence_id: nextSequence(), command: "pushall", version: 1, push_target: 1 } }).catch(() => {});
   }
 
-  private onMessage(payload: Buffer) {
+  protected onMessage(payload: Buffer) {
     let message: Json;
     try {
       message = JSON.parse(payload.toString("utf8"));
@@ -291,7 +293,7 @@ export class PrinterLink {
     });
   }
 
-  private set(patch: Partial<PrinterState>) {
+  protected set(patch: Partial<PrinterState>) {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener(this.state);
   }
