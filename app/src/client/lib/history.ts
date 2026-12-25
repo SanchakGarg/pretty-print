@@ -80,10 +80,11 @@ export function useCloudSignIn() {
   });
 }
 
+/** Disconnect a saved Bambu Cloud account: it is forgotten for every printer. */
 export function useCloudSignOut() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => request<{ ok: true }>("/history/cloud", { method: "DELETE" }),
+    mutationFn: (id: string) => request<{ ok: true }>(`/history/cloud/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSettled: () => client.invalidateQueries({ queryKey: ["history", "import"] }),
   });
 }

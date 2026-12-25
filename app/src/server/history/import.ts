@@ -1,7 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 
 import { db } from "@server/db";
-import { printRuns, printers, type Printer } from "@server/db/schema";
+import { bambuAccounts, printRuns, printers, type Printer } from "@server/db/schema";
 import { announce } from "@server/events";
 import { HttpError } from "@server/http";
 import { getLink } from "@server/links/monitor";
@@ -77,9 +77,8 @@ export async function importMoonraker(printer: Printer): Promise<ImportResult> {
 const CLOUD = { global: "https://api.bambulab.com", china: "https://api.bambulab.cn" } as const;
 export type CloudRegion = keyof typeof CLOUD;
 
-/** A signed-in Bambu account, per admin, in memory only: never written down, gone after an hour or a restart. */
-const sessions = new Map<string, { token: string; region: CloudRegion; email: string; until: number }>();
-const SESSION_MS = 60 * 60 * 1000;
+/** How long a token is trusted when Bambu does not say (it usually gives 90 days). */
+const DEFAULT_TOKEN_S = 90 * 24 * 60 * 60;
 
 async function cloud(region: CloudRegion, path: string, init: { method?: string; json?: unknown; token?: string } = {}): Promise<{ status: number; data: any }> {
   let res: Response;
@@ -101,15 +100,32 @@ const cloudWords = (data: any, fallback: string) => (typeof data?.error === "str
 
 export type CloudSignIn = { state: "signed-in"; email: string } | { state: "code-sent"; email: string } | { state: "two-factor"; email: string };
 
+const expiry = (data: any) => new Date(Date.now() + (typeof data?.expiresIn === "number" && data.expiresIn > 0 ? data.expiresIn : DEFAULT_TOKEN_S) * 1000);
+
+/** Keeps the account for the whole makerspace: signing in again with the same email replaces its tokens. */
+async function keepAccount(adminId: string, email: string, region: CloudRegion, data: any) {
+  const values = {
+    email: email.toLowerCase(),
+    region,
+    token: data.accessToken as string,
+    refreshToken: typeof data.refreshToken === "string" && data.refreshToken ? data.refreshToken : null,
+    expiresAt: expiry(data),
+    stale: false,
+    addedBy: adminId,
+  };
+  await db.insert(bambuAccounts).values(values).onConflictDoUpdate({ target: bambuAccounts.email, set: { ...values, addedAt: new Date() } });
+}
+
 /**
  * Step 1: email and password. Bambu often answers "send a code" instead of a token: then it is asked
  * to email one, and step 2 (signInWithCode) finishes. Accounts with an authenticator app are not supported.
+ * The password is only passed on to Bambu, never kept.
  */
 export async function cloudSignIn(adminId: string, email: string, password: string, region: CloudRegion): Promise<CloudSignIn> {
   const { status, data } = await cloud(region, "/v1/user-service/user/login", { method: "POST", json: { account: email, password, apiError: "" } });
   if (status >= 400 || !data) throw new HttpError(400, cloudWords(data, "Bambu did not accept that email and password."));
   if (typeof data.accessToken === "string" && data.accessToken) {
-    sessions.set(adminId, { token: data.accessToken, region, email, until: Date.now() + SESSION_MS });
+    await keepAccount(adminId, email, region, data);
     return { state: "signed-in", email };
   }
   if (data.loginType === "verifyCode") {
@@ -125,42 +141,100 @@ export async function cloudSignIn(adminId: string, email: string, password: stri
 export async function cloudSignInWithCode(adminId: string, email: string, code: string, region: CloudRegion): Promise<CloudSignIn> {
   const { status, data } = await cloud(region, "/v1/user-service/user/login", { method: "POST", json: { account: email, code } });
   if (status >= 400 || typeof data?.accessToken !== "string" || !data.accessToken) throw new HttpError(400, cloudWords(data, "That code did not work. Check it, or ask for a new one."));
-  sessions.set(adminId, { token: data.accessToken, region, email, until: Date.now() + SESSION_MS });
+  await keepAccount(adminId, email, region, data);
   return { state: "signed-in", email };
 }
 
-/** The Bambu account this admin signed in with, if it is still fresh. */
-export function cloudSession(adminId: string) {
-  const s = sessions.get(adminId);
-  if (s && s.until > Date.now()) return s;
-  sessions.delete(adminId);
+/** The saved Bambu accounts, oldest first; tokens stay on the server. */
+export async function cloudAccounts() {
+  const rows = await db.select().from(bambuAccounts).orderBy(asc(bambuAccounts.addedAt));
+  return rows.map((a) => ({ id: a.id, email: a.email, stale: a.stale || !a.token }));
+}
+
+/** Disconnect: forget the account and its tokens. */
+export async function cloudSignOut(id: string) {
+  await db.delete(bambuAccounts).where(eq(bambuAccounts.id, id));
+}
+
+type Account = typeof bambuAccounts.$inferSelect;
+
+/** A working token for the account: refreshed when it is near its end, marked stale when that fails. */
+async function tokenOf(account: Account): Promise<string | null> {
+  if (account.stale || !account.token) return null;
+  if (account.expiresAt.getTime() - Date.now() > 24 * 60 * 60 * 1000) return account.token;
+  return refresh(account);
+}
+
+async function refresh(account: Account): Promise<string | null> {
+  if (account.refreshToken) {
+    const { status, data } = await cloud(account.region, "/v1/user-service/user/refreshtoken", { method: "POST", json: { refreshToken: account.refreshToken } }).catch(() => ({ status: 0, data: null }));
+    if (status > 0 && status < 400 && typeof data?.accessToken === "string" && data.accessToken) {
+      await db
+        .update(bambuAccounts)
+        .set({ token: data.accessToken, refreshToken: typeof data.refreshToken === "string" && data.refreshToken ? data.refreshToken : account.refreshToken, expiresAt: expiry(data), stale: false })
+        .where(eq(bambuAccounts.id, account.id));
+      return data.accessToken;
+    }
+  }
+  await db.update(bambuAccounts).set({ stale: true }).where(eq(bambuAccounts.id, account.id));
   return null;
 }
 
-export const cloudSignOut = (adminId: string) => void sessions.delete(adminId);
-
-export async function importBambuCloud(adminId: string, printer: Printer): Promise<ImportResult> {
-  const session = cloudSession(adminId);
-  if (!session) throw new HttpError(409, "Sign in to Bambu Cloud first.");
-  const serial = printer.serial?.trim();
-  if (!serial) throw new HttpError(409, `${printer.name} has no serial number saved, so its cloud prints can not be found. Add it in its settings.`);
-  const bound = await cloud(session.region, "/v1/iot-service/api/user/bind", { token: session.token });
+/** The printers bound to an account, as serials; null when its sign-in has run out. */
+async function boundSerials(account: Account): Promise<{ token: string; serials: string[] } | null> {
+  let token = await tokenOf(account);
+  if (!token) return null;
+  let bound = await cloud(account.region, "/v1/iot-service/api/user/bind", { token });
   if (bound.status === 401) {
-    sessions.delete(adminId);
-    throw new HttpError(409, "The Bambu sign-in ran out. Sign in again.");
+    token = await refresh(account);
+    if (!token) return null;
+    bound = await cloud(account.region, "/v1/iot-service/api/user/bind", { token });
+    if (bound.status === 401) {
+      await db.update(bambuAccounts).set({ stale: true }).where(eq(bambuAccounts.id, account.id));
+      return null;
+    }
   }
   const devices: any[] = Array.isArray(bound.data?.devices) ? bound.data.devices : [];
-  if (!devices.some((d) => String(d?.dev_id ?? "").toUpperCase() === serial.toUpperCase()))
-    throw new HttpError(409, `${printer.name} (${serial}) is not on the Bambu account ${session.email}. Sign in with the account it was used with.`);
+  return { token, serials: devices.map((d) => String(d?.dev_id ?? "").toUpperCase()).filter(Boolean) };
+}
 
+/** Earlier prints from whichever saved Bambu account the printer is on. */
+export async function importBambuCloud(printer: Printer): Promise<ImportResult> {
+  const accounts = await db.select().from(bambuAccounts).orderBy(asc(bambuAccounts.addedAt));
+  if (!accounts.length) throw new HttpError(409, "Sign in to Bambu Cloud first.");
+  const serial = printer.serial?.trim().toUpperCase();
+  if (!serial) throw new HttpError(409, `${printer.name} has no serial number saved, so its cloud prints can not be found. Add it in its settings.`);
+
+  let found: { account: Account; token: string } | null = null;
+  const ranOut: string[] = [];
+  for (const account of accounts) {
+    const bound = await boundSerials(account);
+    if (!bound) {
+      ranOut.push(account.email);
+      continue;
+    }
+    if (bound.serials.includes(serial)) {
+      found = { account, token: bound.token };
+      break;
+    }
+  }
+  if (!found) {
+    const tried = accounts.map((a) => a.email).filter((e) => !ranOut.includes(e));
+    const lines = [`${printer.name} (${serial}) is not on ${tried.length ? `the Bambu account${tried.length > 1 ? "s" : ""} ${tried.join(", ")}` : "any signed-in Bambu account"}.`];
+    if (ranOut.length) lines.push(`The sign-in for ${ranOut.join(", ")} ran out: sign in again.`);
+    else lines.push("Sign in with the account it was used with.");
+    throw new HttpError(409, lines.join(" "));
+  }
+
+  const { account, token } = found;
   const runs: ImportedRun[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
-    const { status, data } = await cloud(session.region, `/v1/user-service/my/tasks?deviceId=${encodeURIComponent(serial)}&limit=${PAGE}&offset=${page * PAGE}`, { token: session.token });
+    const { status, data } = await cloud(account.region, `/v1/user-service/my/tasks?deviceId=${encodeURIComponent(serial)}&limit=${PAGE}&offset=${page * PAGE}`, { token });
     if (status >= 400) throw new HttpError(502, cloudWords(data, "Bambu's cloud did not send the print list. Try again."));
     const hits: unknown[] = Array.isArray(data?.hits) ? data.hits : [];
     for (const hit of hits) {
       // The list is per account; keep only this printer's.
-      if (String((hit as any)?.deviceId ?? serial).toUpperCase() !== serial.toUpperCase()) continue;
+      if (String((hit as any)?.deviceId ?? serial).toUpperCase() !== serial) continue;
       const run = fromBambuTask(hit);
       if (run) runs.push(run);
     }

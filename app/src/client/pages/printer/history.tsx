@@ -11,7 +11,7 @@ import { EmptyState } from "@client/ui/scene";
 import { Select } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PrinterView } from "@shared/api";
-import type { ImportResult, RunView } from "@shared/history";
+import type { CloudAccount, ImportResult, RunView } from "@shared/history";
 
 import { RunDrawer } from "../history/run-drawer";
 import { historyColumns } from "../history/table";
@@ -108,8 +108,8 @@ function EarlierHistory({ printer }: { printer: PrinterView }) {
   const toast = useToast();
   const info = useImportInfo(printer.code);
   const run = useImportHistory();
-  const signOut = useCloudSignOut();
   const [signingIn, setSigningIn] = useState(false);
+  const [managing, setManaging] = useState(false);
 
   const go = () =>
     run.mutate(printer.code, {
@@ -134,26 +134,44 @@ function EarlierHistory({ printer }: { printer: PrinterView }) {
       </div>
     );
 
+  const working = cloud.filter((a) => !a.stale);
   return (
     <div className="flex flex-wrap items-center justify-end gap-3">
       {already}
-      {cloud ? (
+      {cloud.length ? (
         <>
           <span className="text-[0.84rem] text-quiet">
-            Bambu Cloud: {cloud.email}{" "}
-            <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-link underline" onClick={() => signOut.mutate()}>
-              sign out
+            Bambu Cloud: {cloud[0].email}
+            {cloud[0].stale && " (sign-in ran out)"}
+            {cloud.length > 1 && ` and ${cloud.length - 1} more`}{" "}
+            <button type="button" className="cursor-pointer border-0 bg-transparent p-0 text-link underline" onClick={() => setManaging(true)}>
+              switch or disconnect
             </button>
           </span>
-          <Button size="s" icon="refresh" busy={run.isPending && "Asking Bambu Cloud"} onClick={go}>
-            Get earlier history
-          </Button>
+          {working.length ? (
+            <Button size="s" icon="refresh" busy={run.isPending && "Asking Bambu Cloud"} onClick={go}>
+              Get earlier history
+            </Button>
+          ) : (
+            <Button size="s" icon="refresh" onClick={() => setSigningIn(true)}>
+              Sign in again
+            </Button>
+          )}
         </>
       ) : (
         <Button size="s" icon="refresh" onClick={() => setSigningIn(true)}>
           Get earlier history from Bambu Cloud
         </Button>
       )}
+      <CloudAccounts
+        open={managing}
+        accounts={cloud}
+        onClose={() => setManaging(false)}
+        onAdd={() => {
+          setManaging(false);
+          setSigningIn(true);
+        }}
+      />
       <CloudSignIn
         printer={printer}
         open={signingIn}
@@ -167,7 +185,59 @@ function EarlierHistory({ printer }: { printer: PrinterView }) {
   );
 }
 
-/** Email and password, then the code Bambu emails. Nothing is kept: the sign-in lasts an hour, in the server's memory. */
+/** The saved Bambu accounts: sign in again, add another, or disconnect one. */
+function CloudAccounts({ open, accounts, onClose, onAdd }: { open: boolean; accounts: CloudAccount[]; onClose: () => void; onAdd: () => void }) {
+  const toast = useToast();
+  const signOut = useCloudSignOut();
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Bambu Cloud accounts"
+      footer={
+        <>
+          <Button onClick={onClose}>Done</Button>
+          <Button kind="main" onClick={onAdd}>
+            Sign in with another account
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <p className="m-0 text-[0.92rem] leading-snug text-quiet">
+          Every Bambu printer here uses these. Getting a printer's earlier history picks the account it is on, so add one for each account your printers were set up with.
+        </p>
+        {accounts.length === 0 && <p className="m-0">No account is signed in.</p>}
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {accounts.map((a) => (
+            <li key={a.id} className="flex flex-wrap items-center justify-between gap-3">
+              <span className="min-w-0 break-all">
+                {a.email}
+                <span className="ml-2 text-[0.84rem] text-quiet">{a.stale ? "sign-in ran out" : "signed in"}</span>
+              </span>
+              <span className="flex gap-2">
+                {a.stale && (
+                  <Button size="s" onClick={onAdd}>
+                    Sign in again
+                  </Button>
+                )}
+                <Button
+                  size="s"
+                  busy={signOut.isPending && signOut.variables === a.id && "Disconnecting"}
+                  onClick={() => signOut.mutate(a.id, { onSuccess: () => toast.say(`Disconnected ${a.email}.`), onError: (e) => toast.oops(e) })}
+                >
+                  Disconnect
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Email and password, then the code Bambu emails. The password is not kept; the sign-in is, for every Bambu printer, until disconnected. */
 function CloudSignIn({ printer, open, onClose, onSignedIn }: { printer: PrinterView; open: boolean; onClose: () => void; onSignedIn: () => void }) {
   const signIn = useCloudSignIn();
   const [email, setEmail] = useState("");
@@ -219,7 +289,7 @@ function CloudSignIn({ printer, open, onClose, onSignedIn }: { printer: PrinterV
       ) : (
         <form id="bambu-cloud" onSubmit={submit} className="flex flex-col gap-4">
           <p className="m-0 text-[0.92rem] leading-snug text-quiet">
-            Use the Bambu account {printer.name} was used with. Pretty Print reads its print list once; the password is not kept, and the sign-in is forgotten after an hour.
+            Use the Bambu account {printer.name} was used with. The password is not kept, but the sign-in is, and every Bambu printer here can use it. Disconnect it any time.
           </p>
           {step === "password" ? (
             <>

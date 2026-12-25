@@ -124,9 +124,12 @@ export type ImportInfo = {
   kind: "moonraker" | "bambu-cloud" | null;
   /** Earlier prints already imported. */
   imported: number;
-  /** The Bambu account signed in for this admin, while it lasts (an hour, in memory only). */
-  cloud: { email: string } | null;
+  /** The Bambu Cloud accounts kept for the makerspace; every Bambu printer uses whichever it is on. */
+  cloud: CloudAccount[];
 };
+
+/** A saved Bambu Cloud account. stale: its sign-in ran out, so it needs signing in again. */
+export type CloudAccount = { id: string; email: string; stale: boolean };
 
 /** POST /api/history/cloud/sign-in and /cloud/code. */
 export type CloudSignInState = { state: "signed-in" | "code-sent" | "two-factor"; email: string };

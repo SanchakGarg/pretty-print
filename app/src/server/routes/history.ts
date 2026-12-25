@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { db } from "@server/db";
 import { jobParts, jobs, plateObjects, plates, printRuns, printers, users, type PrintRun } from "@server/db/schema";
-import { cloudSession, cloudSignIn, cloudSignInWithCode, cloudSignOut, importBambuCloud, importKindOf, importMoonraker, importedCounts, printerByCode } from "@server/history/import";
+import { cloudAccounts, cloudSignIn, cloudSignInWithCode, cloudSignOut, importBambuCloud, importKindOf, importMoonraker, importedCounts, printerByCode } from "@server/history/import";
 import { HttpError, adminOnly, body, notFound, sendFile, uuidParam, viewer } from "@server/http";
 import { pictureFile, pictureOf } from "@server/history/pictures";
 import { RUN_STATUSES, type HistoryPage, type HistoryStats, type CloudSignInState, type ImportInfo, type RunAlert, type RunDetail, type RunStatus, type RunView } from "@shared/history";
@@ -176,18 +176,16 @@ export const historyRoutes = new Hono()
   .get("/import/:code", async (c) => {
     const printer = await printerByCode(c.req.param("code"));
     if (!printer) throw notFound();
-    const me = await viewer(c);
-    const session = cloudSession(me.id);
-    return c.json({ kind: importKindOf(printer), imported: await importedCounts(printer.id), cloud: session ? { email: session.email } : null } satisfies ImportInfo);
+    const kind = importKindOf(printer);
+    return c.json({ kind, imported: await importedCounts(printer.id), cloud: kind === "bambu-cloud" ? await cloudAccounts() : [] } satisfies ImportInfo);
   })
 
   .post("/import/:code", async (c) => {
     const printer = await printerByCode(c.req.param("code"));
     if (!printer) throw notFound();
-    const me = await viewer(c);
     const kind = importKindOf(printer);
     if (kind === "moonraker") return c.json(await importMoonraker(printer));
-    if (kind === "bambu-cloud") return c.json(await importBambuCloud(me.id, printer));
+    if (kind === "bambu-cloud") return c.json(await importBambuCloud(printer));
     throw new HttpError(400, `${printer.name} keeps no history of its own to bring in.`);
   })
 
@@ -203,8 +201,8 @@ export const historyRoutes = new Hono()
     return c.json((await cloudSignInWithCode(me.id, input.email, input.code, input.region)) satisfies CloudSignInState);
   })
 
-  .delete("/cloud", async (c) => {
-    cloudSignOut((await viewer(c)).id);
+  .delete("/cloud/:id", async (c) => {
+    await cloudSignOut(uuidParam(c));
     return c.json({ ok: true });
   })
 

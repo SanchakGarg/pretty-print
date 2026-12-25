@@ -411,3 +411,21 @@ export const printerTrayPicks = pgTable(
   },
   (t) => [primaryKey({ columns: [t.printerId, t.tray] })],
 );
+
+/**
+ * A Bambu Cloud account an admin signed in with, kept for the whole makerspace so every Bambu printer
+ * can use it. Only tokens are kept, sealed like printer secrets; never the password.
+ */
+export const bambuAccounts = pgTable("bambu_accounts", {
+  id: uuid("id").primaryKey().$defaultFn(uuidv7),
+  email: text("email").notNull().unique(),
+  region: text("region").$type<"global" | "china">().notNull(),
+  token: secret("token").notNull(),
+  refreshToken: secret("refresh_token"),
+  /** When the token stops working; refreshed with the refresh token before then. */
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  /** The token ran out and could not be refreshed: an admin has to sign in again. */
+  stale: boolean("stale").notNull().default(false),
+  addedBy: uuid("added_by").references(() => users.id, { onDelete: "set null" }),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+});
