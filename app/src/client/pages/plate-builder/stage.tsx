@@ -639,7 +639,7 @@ function ScalePanel({
           title={even ? "Uniform: every side grows together. Click to unlock and size each side on its own." : "Unlocked: each side on its own. Click to lock the proportions."}
           className={`flex items-center gap-1.5 rounded-[9px_4px_8px_5px/5px_8px_4px_9px] px-2 py-1 text-[0.78rem] font-semibold transition-colors ${even ? "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]" : "text-quiet shadow-[inset_0_0_0_1.5px_var(--color-rule)] hover:bg-text/[0.06] hover:text-text"}`}
         >
-          <PixelIcon name={even ? "lock" : "unlock"} size={16} />
+          <LockGlyph shut={even} />
           Uniform
         </button>
       </div>
@@ -688,6 +688,26 @@ function ScalePanel({
         Done
       </Button>
     </div>
+  );
+}
+
+/**
+ * The Uniform padlock, drawn like the lock icon but with its shackle apart so
+ * it can move: it swings up and open when unlocked, and drops shut with a
+ * little clack of the body when locked.
+ */
+function LockGlyph({ shut }: { shut: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} fill="none" stroke="currentColor" strokeWidth={2.45} strokeLinecap="round" strokeLinejoin="round" className="flex-none overflow-visible" aria-hidden>
+      <path
+        d="M8 10.4Q7.7 7.4 8.2 6.2Q9.2 3.6 12 3.6Q14.8 3.7 15.8 6.2Q16.3 7.6 16 10.4"
+        className="lock-shackle"
+        style={{ transform: shut ? "none" : "translateY(-2.4px) rotate(-24deg)" }}
+      />
+      <g key={String(shut)} className={shut ? "lock-clack" : undefined}>
+        <path d="M4.6 10.6Q12 10 19.4 10.5Q19.8 15.6 19.3 20.6Q12 21.2 4.8 20.5Q4.2 15.6 4.6 10.6ZM12 14.2Q11.8 15.8 12.1 17.2" />
+      </g>
+    </svg>
   );
 }
 

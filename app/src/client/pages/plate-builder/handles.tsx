@@ -9,7 +9,7 @@ import type { Placed } from "./layout";
 /** Sizes stop every 5%; hold shift for every 1%. */
 const STOP = 5;
 /** How big a knob looks, and how thick a stalk, as a share of its distance from the eye: the same on screen at any zoom. */
-const KNOB = 0.02;
+const KNOB = 0.016;
 const STALK = 0.0022;
 /** 1% to 1000%. */
 const MIN = 0.01;
@@ -181,7 +181,7 @@ export function ScaleHandles({
                   setOver(null);
                 }}
               >
-                <boxGeometry args={[s * 2.4, s * 2.4, s * 2.4]} />
+                <boxGeometry args={[s * 3, s * 3, s * 3]} />
                 <meshBasicMaterial transparent opacity={0} depthWrite={false} />
               </mesh>
               {/* An ink cube with a coloured one inside it, drawn over everything so it can always be grabbed.
