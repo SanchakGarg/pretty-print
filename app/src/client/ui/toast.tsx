@@ -58,7 +58,7 @@ export function Toaster({ children }: { children: ReactNode }) {
   return (
     <Context.Provider value={api}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed left-1/2 top-[4.5rem] z-[60] flex w-[min(26rem,calc(100vw-2.5rem))] -translate-x-1/2 flex-col items-center gap-2.5 sm:top-5">
+      <div aria-live="polite" className="pointer-events-none fixed bottom-[5.25rem] right-5 z-[60] sm:bottom-5 flex w-[min(26rem,calc(100vw-2.5rem))] flex-col-reverse items-end gap-2.5">
         <AnimatePresence initial={false}>
           {toasts.map((t) => (
             <motion.div
@@ -66,9 +66,9 @@ export function Toaster({ children }: { children: ReactNode }) {
               key={t.id}
               role={t.action ? "status" : "button"}
               onClick={() => setToasts((list) => list.filter((x) => x.id !== t.id))}
-              initial={{ y: -24, opacity: 0, scale: 0.96 }}
+              initial={{ y: 24, opacity: 0, scale: 0.96 }}
               animate={{ y: 0, opacity: 1, scale: 1 }}
-              exit={{ y: -16, opacity: 0, transition: { duration: 0.15 } }}
+              exit={{ x: 24, opacity: 0, transition: { duration: 0.15 } }}
               transition={{ type: "spring", stiffness: 480, damping: 30 }}
               className="px pointer-events-auto flex w-full cursor-pointer items-start gap-3 bg-card px-4 py-3 text-left text-[0.92rem] font-medium leading-snug text-text [--px-b:2px] [--px-c:var(--color-ink)] [--px-d:4px] [--px-dc:var(--color-ink)] [--px-r:12px]"
               style={{ rotate: `${t.id % 2 ? -0.8 : 0.6}deg` }}
