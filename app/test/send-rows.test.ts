@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { bestRow, groupHeader, rowWarning, rowWords, sendGroups, sendOptionsFor, slicedNozzle } from "@client/pages/plate/send-rows";
+import { bestRow, filamentLines, groupHeader, hotendOptions, hotendsOf, movesSide, rowWarning, rowWords, sendGroups, sendInputFor, sendOptionsFor, slicedNozzle, startHotend } from "@client/pages/plate/send-rows";
+import type { PlateFilament } from "@shared/api";
+import { nozzleChoices } from "@shared/nozzles";
 import { nozzleMismatch, readingsOf } from "@client/pages/printers/nozzle-words";
 import type { AmsTray, PrinterState } from "@shared/printer-state";
 
@@ -130,5 +132,112 @@ describe("sameFamily", () => {
     expect(sameFamily("PLA-CF", "pla")).toBe(true);
     expect(sameFamily("PETG", "PLA")).toBe(false);
     expect(sameFamily(null, "PLA")).toBe(false);
+  });
+});
+
+describe("the plate's filaments in the send dialog", () => {
+  const fil = (over: Partial<PlateFilament>): PlateFilament => ({ material: "PLA", colourName: "Red", colourHex: "#FF0000", profile: "p", tray: null, extruder: null, ...over });
+
+  it("prints from the trays picked on the plate, and says when one is empty or holds something else now", () => {
+    const lines = filamentLines(h2, h2State, [fil({ tray: 0, extruder: 0 }), fil({ tray: 1, extruder: 0 }), fil({ tray: 255, extruder: 0, colourName: "Blue", colourHex: "#0000FF" })]);
+    expect(lines.map((l) => [l.slot, l.tray, l.place, l.problem])).toEqual([
+      [1, 0, "AMS 1 · slot 1", null],
+      [2, 1, "AMS 1 · slot 2", "AMS 1 · slot 2 is empty now. Change it on the plate."],
+      [3, 255, "External spool", "External spool holds PETG now; this is PLA. Change it on the plate."],
+    ]);
+  });
+
+  it("warns, without stopping it, when the tray holds another colour now", () => {
+    const [line] = filamentLines(h2, h2State, [fil({ tray: 4, extruder: 1 })]);
+    expect(line).toMatchObject({ problem: null, feeds: 1, warning: "AMS 2 · slot 1 holds another colour now than the plate shows." });
+  });
+
+  it("prints a filament tied to no tray (an older plate) from the nearest loaded", () => {
+    const [line] = filamentLines(h2, h2State, [fil({ colourHex: "#10F010" })]);
+    expect(line).toMatchObject({ tray: 4, nearest: true, feeds: 1, problem: null });
+    expect(filamentLines(h2, h2State, [fil({ material: "TPU" })])[0]!.problem).toBe("No TPU is loaded. Load some, then try again.");
+    // Offline, nothing can be said.
+    expect(filamentLines(h2, null, [fil({ tray: 1 })])[0]).toMatchObject({ tray: 1, problem: null });
+  });
+
+  it("checks a toolchanger's toolheads", () => {
+    const state = live({ toolheads: [head(0, "PLA", "#FF0000"), head(1, null, null), head(2, "PETG", "#00FF00")] });
+    expect(filamentLines(u1, state, [fil({ extruder: 0 }), fil({ extruder: 1 }), fil({ extruder: 2 })]).map((l) => [l.place, l.problem])).toEqual([
+      ["T1", null],
+      ["T2", "T2 has no filament loaded now. Change it on the plate."],
+      ["T3", "T3 holds PETG now; this is PLA. Change it on the plate."],
+    ]);
+  });
+
+  it("sends a one-filament plate as before: its tray and its own nozzle", () => {
+    const lines = filamentLines(p2s, live({ trays: [tray(2, 0, "PLA", "#FF0000")] }), [fil({ tray: 2 })]);
+    expect(sendInputFor(lines, checks, null)).toEqual({ amsTray: 2, ...checks, extruder: null });
+    expect(sendInputFor(lines, checks, undefined)).toEqual({ amsTray: 2, ...checks });
+  });
+
+  it("sends every filament's tray on a plate of several", () => {
+    const lines = filamentLines(h2, h2State, [fil({ tray: 0, extruder: 0 }), fil({ tray: 4, extruder: 1, hotend: 7 })]);
+    expect(sendInputFor(lines, checks, 0)).toEqual({
+      amsTray: 0,
+      ...checks,
+      extruder: 0,
+      filaments: [
+        { tray: 0, extruder: 0, hotend: null },
+        { tray: 4, extruder: 1, hotend: 7 },
+      ],
+    });
+  });
+});
+
+describe("the H2C's hotends", () => {
+  const state = live({
+    ...h2State,
+    hotends: [
+      { id: 16, diameter: 0.6, type: "HH01", mounted: null },
+      { id: 1, diameter: 0.4, type: "HS", mounted: 1 },
+      { id: 0, diameter: 0.4, type: "HS", mounted: 0 },
+      { id: 17, diameter: 0.4, type: "HS", mounted: null },
+    ],
+  });
+  const choices = nozzleChoices(h2, state);
+
+  it("lists right, left, then the rack, with sizes and kinds", () => {
+    expect(hotendsOf(state).map((h) => h.id)).toEqual([0, 1, 16, 17]);
+    expect(hotendOptions(state, { size: "0.4" }, null, choices).map((o) => [o.label, o.side, o.blocked])).toEqual([
+      ["Right · 0.4 mm HS", 0, null],
+      ["Left · 0.4 mm HS", 1, null],
+      ["Rack 1 · 0.6 mm HH01", 1, "0.6 mm nozzle; this plate is for 0.4 mm."],
+      ["Rack 2 · 0.4 mm HS", 1, null],
+    ]);
+  });
+
+  it("greys the other side from the spool, and nozzles out of reach", () => {
+    const right = hotendOptions(state, { size: "0.4" }, 0, choices);
+    expect(right.filter((o) => !o.blocked).map((o) => o.id)).toEqual([0]);
+    expect(right[1]!.blocked).toBe("Its spool feeds the right nozzle.");
+    const leftOnly = hotendOptions(state, { size: "0.4", reach: [1] }, null, choices);
+    expect(leftOnly[0]!.blocked).toMatch(/only the left nozzle reaches/);
+  });
+
+  it("starts on the hotend picked before, else the one on its spool's side", () => {
+    const options = hotendOptions(state, { size: "0.4" }, 1, choices);
+    expect(startHotend(options, { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 4, extruder: 1 }, feeds: 1 })).toBe(1);
+    expect(startHotend(options, { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 4, extruder: 1, hotend: 17 }, feeds: 1 })).toBe(17);
+  });
+
+  it("knows the two nozzles without a hotend report, and says when a filament changes side", () => {
+    expect(hotendsOf(h2State).map((h) => [h.id, h.mounted])).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+    const line = { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 0, extruder: 0 } };
+    expect(movesSide(line, { side: 1 })).toBe(true);
+    expect(movesSide(line, { side: 0 })).toBe(false);
+    expect(movesSide({ filament: { ...line.filament, extruder: null } }, { side: 1 })).toBe(false);
+  });
+
+  it("sends each filament's side and hotend, slot 1's side as the plate's nozzle", () => {
+    const lines = filamentLines(h2, state, [{ material: "PLA", colourName: "R", colourHex: "#FF0000", profile: "p", tray: 4, extruder: 1 }]);
+    expect(sendInputFor(lines, checks, 0, [{ side: 1, hotend: 17 }])).toEqual({ amsTray: 4, ...checks, extruder: 1, filaments: [{ tray: 4, extruder: 1, hotend: 17 }] });
   });
 });

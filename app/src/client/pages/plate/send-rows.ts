@@ -1,7 +1,7 @@
-import type { PrinterView, SendInput } from "@shared/api";
-import { mm, nozzleBlock, nozzleChoices, plateSize, type FilamentSource, type NozzleChoice } from "@shared/nozzles";
-import type { AmsTray, PrinterState } from "@shared/printer-state";
-import { colourDistance, family, sameFamily, trayWarning } from "@shared/tray-match";
+import type { PlateFilament, PrinterView, SendInput } from "@shared/api";
+import { mm, nozzleBlock, nozzleChoices, placeOf, plateSize, reachProblem, sizeProblem, type FilamentSource, type NozzleChoice, type PlateNeeds } from "@shared/nozzles";
+import type { AmsTray, HotendReading, PrinterState } from "@shared/printer-state";
+import { bestTray, colourDistance, family, sameFamily, trayWarning } from "@shared/tray-match";
 
 /*
  * What the send dialog lists: a printer's loaded filaments, grouped by the
@@ -161,4 +161,142 @@ export function zoneWords(reach: readonly number[], choices: readonly Pick<Nozzl
   if (can.length === 0) return "No one nozzle reaches every part of this plate. Move the parts toward the middle, then slice it again.";
   const names = can.map((c) => (/^T\d+$/.test(c.label) ? c.label : `the ${c.label.toLowerCase()}`)).join(" or ");
   return `Part of the plate is where only ${names} reaches, so it prints with ${can.length === 1 ? names : "one of those"}.`;
+}
+
+/* ---------- the plate's filaments, as decided in the builder ---------- */
+
+/** One filament of the plate, as the send dialog shows it: where it prints from now, and what is wrong there. */
+export type FilamentLine = {
+  /** Its slot, from 1. */
+  slot: number;
+  filament: PlateFilament;
+  /** The AMS tray it prints from (its own; for one tied to no tray, the nearest loaded). Null: none, or not a Bambu. */
+  tray: number | null;
+  /** The nozzle that tray or toolhead feeds (H2: 0 right, 1 left); null when not known. */
+  feeds: number | null;
+  /** Where, in words: "AMS 1 · slot 3", "T2", "External spool". Empty when the printer does not say. */
+  place: string;
+  /** The tray was not picked on the plate: the nearest loaded one stands in. */
+  nearest: boolean;
+  /** Why it cannot print like this, ending in what to do; null when it can. */
+  problem: string | null;
+  /** A heads-up that does not stop it (another colour loaded there now). */
+  warning: string | null;
+};
+
+const CHANGE = "Change it on the plate.";
+
+/** How far apart two colours may be and still pass for each other. */
+const FAR = 180;
+
+/**
+ * Every filament of a plate on its printer, as the builder decided: each from its own AMS tray or toolhead,
+ * and whether that still holds what the plate was made with. A filament tied to no tray (an older plate, or
+ * nothing near its colour was loaded) prints from the nearest loaded spool of its material. A printer that
+ * reports nothing (offline, or never) has no problems to show.
+ */
+export function filamentLines(printer: Pick<PrinterView, "look" | "link">, live: PrinterState | null | undefined, filaments: readonly PlateFilament[]): FilamentLine[] {
+  const trays = live?.trays ?? [];
+  const heads = live?.toolheads ?? [];
+  const toolchanger = printer.link !== "bambu" && heads.length > 0;
+  return filaments.map((filament, i): FilamentLine => {
+    const slot = i + 1;
+    const line: FilamentLine = { slot, filament, tray: null, feeds: filament.extruder, place: "", nearest: false, problem: null, warning: null };
+    const fam = familyWords(filament.material);
+    const far = (hex: string | null | undefined) => Boolean(hex && colourDistance(hex, filament.colourHex) > FAR);
+    if (toolchanger) {
+      const index = filament.extruder ?? i;
+      const head = heads.find((h) => h.index === index);
+      const place = `T${index + 1}`;
+      const held = head?.filament?.type ?? null;
+      const problem = !head ? `The printer has no ${place}.` : head.loaded === false || !held ? `${place} has no filament loaded now. ${CHANGE}` : !sameFamily(held, filament.material) ? `${place} holds ${familyWords(held)} now; this is ${fam}. ${CHANGE}` : null;
+      return { ...line, feeds: index, place, problem, warning: !problem && far(head?.filament?.colour) ? `${place} holds another colour now than the plate shows.` : null };
+    }
+    if (printer.link !== "bambu" || !live) return { ...line, tray: filament.tray };
+    if (filament.tray == null) {
+      const best = bestTray(trays.filter((t) => t.type), filament.material, filament.colourHex);
+      if (!best) return { ...line, problem: trays.some((t) => t.type) ? `No ${fam} is loaded. Load some, then try again.` : null };
+      return { ...line, tray: best.index, feeds: best.extruder ?? filament.extruder, place: placeOf(best, trays), nearest: true, warning: far(best.colour) ? `The nearest ${fam} loaded is another colour than the plate shows.` : null };
+    }
+    const tray = trays.find((t) => t.index === filament.tray);
+    const place = tray ? placeOf(tray, trays) : "Its AMS slot";
+    const base = { ...line, tray: filament.tray, feeds: tray?.extruder ?? filament.extruder, place };
+    if (!tray || !tray.type) return { ...base, problem: `${place} is empty now. ${CHANGE}` };
+    if (!sameFamily(tray.type, filament.material)) return { ...base, problem: `${place} holds ${familyWords(tray.type)} now; this is ${fam}. ${CHANGE}` };
+    return { ...base, warning: far(tray.colour) ? `${place} holds another colour now than the plate shows.` : null };
+  });
+}
+
+/** One hotend a filament could print with on an H2C: on a carriage, or waiting in the rack. */
+export type HotendOption = {
+  /** The printer's own id for it. */
+  id: number;
+  /** The side it prints on: 0 right, 1 left (the rack's go on the left). */
+  side: number;
+  /** "Right · 0.4 mm HS", "Rack 2 · 0.6 mm HH01". */
+  label: string;
+  rack: boolean;
+  /** Why this filament cannot print with it; null when it can. */
+  blocked: string | null;
+};
+
+const SIDE = ["Right", "Left"] as const;
+
+/** Every hotend an H2C reports, right and left first, then the rack's. Without a report of them, its two nozzles. */
+export function hotendsOf(live: PrinterState | null | undefined): HotendReading[] {
+  const list = live?.hotends?.length ? live.hotends : (live?.nozzles ?? []).filter((n) => n.id === 0 || n.id === 1).map((n): HotendReading => ({ id: n.id, diameter: n.diameter ?? null, type: null, mounted: n.id as 0 | 1 }));
+  const order = (h: HotendReading) => (h.mounted === 0 ? 0 : h.mounted === 1 ? 1 : 2);
+  return [...list].sort((a, b) => order(a) - order(b) || a.id - b.id);
+}
+
+/** "0.4 mm HS": a hotend's size and kind. */
+const hotendWords = (h: Pick<HotendReading, "diameter" | "type">) => [h.diameter != null ? mm(h.diameter) : "Size not reported", h.type].filter(Boolean).join(" ");
+
+/**
+ * The hotends one filament could print with, each greyed with the reason when it cannot: another size than
+ * the plate is sliced for, on the other side from the spool (an AMS feeds one side only), or where part of the
+ * plate is out of its reach.
+ */
+export function hotendOptions(live: PrinterState | null | undefined, needs: PlateNeeds, feeds: number | null, choices: readonly Pick<NozzleChoice, "index" | "label">[]): HotendOption[] {
+  let rack = 0;
+  return hotendsOf(live).map((h) => {
+    const side = h.mounted ?? 1;
+    const label = h.mounted == null ? `Rack ${(rack += 1)} · ${hotendWords(h)}` : `${SIDE[h.mounted]} · ${hotendWords(h)}`;
+    const blocked =
+      sizeProblem(h, needs.size) ??
+      (feeds != null && side !== feeds ? `Its spool feeds the ${SIDE[feeds]!.toLowerCase()} nozzle.` : null) ??
+      reachProblem({ index: side }, choices, needs.reach);
+    return { id: h.id, side, label, rack: h.mounted == null, blocked };
+  });
+}
+
+/** The hotend to start on: the one picked before, else the one on the side its spool feeds, else the first that can. */
+export function startHotend(options: readonly HotendOption[], line: Pick<FilamentLine, "filament" | "feeds">): number | null {
+  const free = options.filter((o) => !o.blocked);
+  const before = line.filament.hotend != null ? free.find((o) => o.id === line.filament.hotend) : undefined;
+  const mounted = free.find((o) => !o.rack && (line.feeds == null || o.side === line.feeds));
+  return (before ?? mounted ?? free[0])?.id ?? null;
+}
+
+/** The filament moves to the other side from the one it was sliced for: the plate is sliced again first. */
+export const movesSide = (line: Pick<FilamentLine, "filament">, option: Pick<HotendOption, "side"> | undefined) => Boolean(option && line.filament.extruder != null && option.side !== line.filament.extruder);
+
+/**
+ * What goes to the server for a send: slot 1's tray as `amsTray` (so a one-filament plate sends as it always
+ * has), the plate's own nozzle, and on an H2C every filament's tray, side and hotend in slot order. A plate of
+ * several filaments elsewhere sends its trays and nozzles as the builder saved them.
+ */
+export function sendInputFor(
+  lines: readonly FilamentLine[],
+  checks: Omit<SendInput, "amsTray" | "extruder" | "filaments">,
+  plateExtruder: number | null | undefined,
+  hotends?: ReadonlyArray<{ side: number; hotend: number | null } | null>,
+): SendInput {
+  const out: SendInput = { amsTray: lines[0]?.tray ?? null, ...checks };
+  if (hotends && hotends.length === lines.length && hotends.every(Boolean)) {
+    const picked = hotends as Array<{ side: number; hotend: number | null }>;
+    return { ...out, extruder: picked[0]!.side, filaments: lines.map((l, i) => ({ tray: l.tray, extruder: picked[i]!.side, hotend: picked[i]!.hotend })) };
+  }
+  const own = plateExtruder === undefined ? out : { ...out, extruder: plateExtruder };
+  return lines.length > 1 ? { ...own, filaments: lines.map((l) => ({ tray: l.tray, extruder: l.filament.extruder, hotend: l.filament.hotend ?? null })) } : own;
 }

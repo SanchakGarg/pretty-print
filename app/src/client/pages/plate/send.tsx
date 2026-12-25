@@ -7,17 +7,16 @@ import { cheerBuddy, sadBuddy } from "@client/ui/creature";
 import { Dialog } from "@client/ui/overlay";
 import { FilamentChip } from "@client/ui/part-thumb";
 import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
-import { Swatch } from "@client/ui/select";
+import { Select, Swatch } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
-import type { PlateView, PrinterView, SendInput, SendResult } from "@shared/api";
+import type { PlateFilament, PlateView, PrinterView, SendInput, SendResult } from "@shared/api";
 import { formatDuration, formatGrams } from "@shared/format";
-import { nozzleBlock, nozzleChoices, plateSize, sendProblem, type NozzleChoice } from "@shared/nozzles";
+import { nozzleChoices, plateSize, sendProblem } from "@shared/nozzles";
 import { family } from "@shared/tray-match";
 
 import { ensurePrinterPicture } from "../plates/printer-picture";
 import { SyncButton } from "../printers/sync-button";
-import { NozzleHeads, headsOf } from "./nozzle-heads";
-import { bestRow, rowWarning, rowWords, sendGroups, sendOptionsFor, zoneWords, type SendRow } from "./send-rows";
+import { filamentLines, hotendOptions, movesSide, sendInputFor, startHotend, zoneWords, type FilamentLine, type HotendOption } from "./send-rows";
 import { loadStartChecks, saveStartChecks, type StartChecks } from "./start-checks";
 import { printerProblem } from "./words";
 
@@ -37,6 +36,8 @@ export type SendFor = {
   reach?: number[] | null;
   /** Its picture, for the strip at the top. */
   pictureUrl?: string | null;
+  /** Every filament it prints with, slot 1 first, as the plate builder decided (missing: its one filament). */
+  filaments?: PlateFilament[];
   /** What the slicer predicted, once sliced. */
   grams?: number | null;
   seconds?: number | null;
@@ -46,17 +47,17 @@ const familyOf = (type: string) => family(type) ?? type;
 
 /**
  * How a print starts, asked just before it goes. From the top: the plate
- * (picture, name, weight and time); the printer's nozzles or toolheads seen
- * from above, each with its live size and filament, greyed with the reason
- * when this plate cannot use it (another size, or a part only the other
- * nozzle reaches); the spools that feed the chosen one, the best match picked;
- * the start-up checks, folded away; and the one big button. One-nozzle
- * printers skip the nozzles, printers that report nothing skip the spools.
- * Used for a ready plate (send it now) and for "Send to print" on one not
- * sliced yet (slice it, then send it). Picking another nozzle than the plate
- * was sliced for means slicing it again first, which the server does when
- * `extruder` differs from the plate's. The caller does the sending; `error`
- * is what the server said, shown in the box.
+ * (picture, name, weight and time); the filaments it prints with, as decided
+ * in the plate builder (the colour strip there picks the spools), each with
+ * where it prints from and a line when that has changed since (a tray now
+ * empty, or holding something else: change it on the plate); the start-up
+ * checks, folded away; and the one big button. Nothing is picked here, but
+ * on an H2C: like Bambu Studio, each filament gets a dropdown of the hotends
+ * it can print with, the two on the carriages and the ones in the rack.
+ * Moving a filament to the other side means slicing it again first, which
+ * the server does. Used for a ready plate (send it now) and for "Send to
+ * print" on one not sliced yet (slice it, then send it). The caller does the
+ * sending; `error` is what the server said, shown in the box.
  */
 export function SendOptionsDialog({
   open,
@@ -86,9 +87,8 @@ export function SendOptionsDialog({
   footnote?: ReactNode;
   onSend: (options: SendInput) => void;
 }) {
-  // Null until someone picks: the best match stands, even as spools change.
-  const [picked, setPicked] = useState<string | null>(null);
-  const [pickedHead, setPickedHead] = useState<number | null>(null);
+  // H2C: the hotend picked per filament slot, until someone picks the best stands.
+  const [picked, setPicked] = useState<Record<number, number>>({});
   // The start-up checks come back as the person last left them.
   const me = useMe().data;
   const [checks, setChecks] = useState<StartChecks>(() => loadStartChecks(me?.id));
@@ -102,55 +102,37 @@ export function SendOptionsDialog({
 
   useEffect(() => {
     if (!open) return;
-    setPicked(null);
-    setPickedHead(null);
+    setPicked({});
     setChecks(loadStartChecks(me?.id));
   }, [open, me?.id]);
 
   const live = printer?.live?.connection === "online" ? printer.live : null;
   const view = printer && live ? printer : undefined;
-  const sendPlate = { filament: plate.filament, extruder: plate.extruder, nozzle: plate.nozzle, reach: plate.reach };
-  const groups = view ? sendGroups(view, live, sendPlate) : [];
+  const bambu = printer?.link === "bambu";
   const choices = view ? nozzleChoices(view, live) : [];
   const many = choices.length >= 2;
-  const bambu = printer?.link === "bambu";
+  const filaments = filamentsFor(plate);
+  const lines = printer ? filamentLines(printer, live, filaments) : filaments.map((f, i): FilamentLine => ({ slot: i + 1, filament: f, tray: f.tray, feeds: f.extruder, place: "", nearest: false, problem: null, warning: null }));
+  // An H2C (a Bambu with two nozzles): each filament picks its hotend, as Bambu Studio has it.
+  const h2c = Boolean(view && bambu && many);
   const needs = { size: view ? plateSize(view, plate) : "", reach: many ? plate.reach : null };
-  // A toolhead is its own filament: one that holds the wrong one, or none, cannot be picked either.
-  const blockedOf = (c: NozzleChoice) => {
-    if (!view) return null;
-    const own = nozzleBlock(c, choices, needs);
-    if (own || bambu) return own;
-    const row = groups.find((g) => g.choice.index === c.index)?.rows[0];
-    return row?.reason ?? (row ? null : "No filament loaded.");
-  };
-  const heads = view && many ? headsOf(view, choices, blockedOf) : [];
-
-  // The nozzle: the one picked, else the one the best spool feeds, else the plate's own, else the first that can.
-  const overall = bestRow(groups, plate.colourHex);
-  const free = (i: number | null | undefined) => (i != null && heads.some((h) => h.index === i && !h.blocked) ? i : null);
-  const head = many ? (free(pickedHead) ?? overall?.nozzle ?? free(plate.extruder) ?? heads.find((h) => !h.blocked)?.index ?? null) : null;
-  const shown = many ? groups.filter((g) => g.choice.index === head) : groups;
-  const rows = shown.flatMap((g) => g.rows);
-  const allRows = groups.flatMap((g) => g.rows);
-  const chosen = rows.find((r) => r.source.key === picked && !r.reason) ?? bestRow(shown, plate.colourHex);
-  const usable = rows.some((r) => !r.reason);
-  const options = sendOptionsFor(chosen, { bedLevelling, flowCali, timelapse }, plate.extruder, many);
-  const headLabel = choices.find((c) => c.index === head)?.label.toLowerCase();
-  const warning =
-    allRows.length === 0
-      ? null
-      : many && head != null && rows.length === 0
-        ? `Nothing is loaded on the ${headLabel}.`
-        : !usable
-          ? `No ${familyOf(plate.filament)} that fits is loaded${many && headLabel ? ` on the ${headLabel}` : ""}. Load some, then try again.`
-          : rowWarning(chosen, plate.filament, plate.colourHex);
+  const rows = lines.map((line) => {
+    const options = h2c ? hotendOptions(live, needs, line.feeds, choices) : [];
+    const id = options.some((o) => o.id === picked[line.slot] && !o.blocked) ? picked[line.slot]! : startHotend(options, line);
+    const chosen = options.find((o) => o.id === id);
+    return { line, options, chosen, moves: movesSide(line, chosen) };
+  });
+  const reslice = rows.some((r) => r.moves);
+  const hotends = h2c ? rows.map((r) => (r.chosen ? { side: r.chosen.side, hotend: r.chosen.id } : null)) : undefined;
+  const options = sendInputFor(lines, { bedLevelling, flowCali, timelapse }, plate.extruder, hotends);
+  const noHotend = h2c && rows.some((r) => r.options.length > 0 && !r.chosen);
   // The server's own check, word for word, for the nozzle it will print with.
   const blocker =
-    printer && plate.extruder !== undefined && !chosen?.reslice
-      ? sendProblem(printer, { extruder: options.extruder ?? plate.extruder, nozzle: plate.nozzle, reach: plate.reach }, chosen?.source.tray ?? null, live)
+    printer && plate.extruder !== undefined && !reslice && !h2c
+      ? sendProblem(printer, { extruder: options.extruder ?? plate.extruder, nozzle: plate.nozzle, reach: plate.reach }, lines[0]?.tray ?? null, live)
       : null;
   const zone = many && plate.reach ? zoneWords(plate.reach, choices) : null;
-  const cannot = Boolean(blocker) || (allRows.length > 0 && !usable);
+  const cannot = Boolean(blocker) || lines.some((l) => l.problem) || noHotend;
 
   return (
     <Dialog
@@ -163,8 +145,8 @@ export function SendOptionsDialog({
           <Button kind="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button kind="main" size="l" icon={chosen?.reslice ? "layers" : icon} busy={busy} disabled={cannot} title={blocker ?? undefined} onClick={() => onSend(options)} className="max-sm:flex-1">
-            {chosen?.reslice ? "Slice and send" : confirm}
+          <Button kind="main" size="l" icon={reslice ? "layers" : icon} busy={busy} disabled={cannot} title={blocker ?? lines.find((l) => l.problem)?.problem ?? undefined} onClick={() => onSend(options)} className="max-sm:flex-1">
+            {reslice ? "Slice and send" : confirm}
           </Button>
         </>
       }
@@ -172,39 +154,9 @@ export function SendOptionsDialog({
       <div className="flex flex-col gap-5">
         <PlateStrip plate={plate} printer={printer} />
 
-        {heads.length > 0 && (
-          <NozzleHeads
-            heads={heads}
-            value={head}
-            name="send-head"
-            legend={bambu ? "Nozzle" : "Toolhead"}
-            quiet={zone ? (reason) => reason.startsWith("Part of the plate is where") : undefined}
-            onChange={(index) => {
-              setPickedHead(index);
-              setPicked(null);
-            }}
-          />
-        )}
-
         {zone && <ZoneNote>{zone}</ZoneNote>}
 
-        {/* A toolhead holds one filament, shown on the head itself; a Bambu nozzle is fed by spools to pick from. */}
-        {rows.length > 0 && (bambu || !many) && (
-          <fieldset className="m-0 min-w-0 border-0 p-0">
-            <legend className="mb-2 text-[0.86rem] font-semibold">{many && headLabel ? `Spools on the ${headLabel}` : bambu ? "Print from" : "Print with"}</legend>
-            <div role="radiogroup" aria-label="Spools" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {rows.map((row) => (
-                <SourceCard key={row.source.key} row={row} plate={plate} best={row === overall || row === bestRow(shown, plate.colourHex)} on={chosen?.source.key === row.source.key} onPick={() => setPicked(row.source.key)} />
-              ))}
-            </div>
-          </fieldset>
-        )}
-        {warning && (
-          <p className="m-0 flex items-start gap-1.5 text-[0.86rem] font-semibold leading-snug text-back-deep">
-            <PixelIcon name="warning" size={14} className="mt-[2px] flex-none" />
-            {warning}
-          </p>
-        )}
+        {h2c ? <HotendTable rows={rows} onPick={(slot, id) => setPicked((all) => ({ ...all, [slot]: id }))} /> : <FilamentList lines={lines} />}
 
         <MoreOptions checks={checks} onChange={check} bambu={printer ? bambu : true} />
 
@@ -216,13 +168,111 @@ export function SendOptionsDialog({
           <Notice tone="back">{blocker}</Notice>
         ) : problem ? (
           <Notice tone="run">{problem}</Notice>
-        ) : chosen?.reslice ? (
-          <p className="m-0 text-[0.9rem] text-quiet">{chosen.note} Then it starts by itself. Check that the bed is empty.</p>
+        ) : reslice ? (
+          <p className="m-0 text-[0.9rem] text-quiet">It is sliced again for the nozzles picked first, then starts by itself. Check that the bed is empty.</p>
         ) : (
           footnote && <p className="m-0 text-[0.9rem] text-quiet">{footnote}</p>
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** A plate's filaments for the dialog: its own list, or one made from its single filament (an older caller). */
+const filamentsFor = (plate: SendFor): PlateFilament[] =>
+  plate.filaments?.length
+    ? plate.filaments
+    : [{ material: plate.filament, colourName: plate.colourName, colourHex: plate.colourHex, profile: "", spoolColourId: null, tray: null, extruder: plate.extruder ?? null }];
+
+/** "PLA · Red", and where it prints from. */
+function FilamentName({ line }: { line: FilamentLine }) {
+  const { filament, place, nearest } = line;
+  return (
+    <span className="flex min-w-0 flex-col leading-tight">
+      <span className="truncate text-[0.9rem] font-semibold">
+        {familyOf(filament.material)} <span className="font-normal text-quiet">· {filament.colourName}</span>
+      </span>
+      {place && (
+        <span className="truncate text-[0.78rem] text-quiet">
+          {place}
+          {nearest ? " · nearest match" : ""}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A filament's problem or heads-up, under it. */
+function LineNote({ line }: { line: FilamentLine }) {
+  const words = line.problem ?? line.warning;
+  if (!words) return null;
+  return (
+    <p className={`m-0 flex items-start gap-1.5 text-[0.8rem] font-semibold leading-snug ${line.problem ? "text-back-deep" : "text-run-deep"}`}>
+      <PixelIcon name="warning" size={12} className="mt-[2px] flex-none" />
+      {words}
+    </p>
+  );
+}
+
+/** The filaments as decided on the plate: read only. */
+function FilamentList({ lines }: { lines: FilamentLine[] }) {
+  return (
+    <section aria-label="Prints with" className="flex flex-col gap-2">
+      <h3 className="font-hand m-0 text-[1rem] leading-none">{lines.length > 1 ? "Prints with these colours" : "Prints with"}</h3>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {lines.map((line) => (
+          <li key={line.slot} className={`px flex flex-col gap-1.5 p-2.5 ${line.problem ? "bg-back-wash/60 [--px-c:var(--color-back)]" : "bg-card [--px-c:var(--color-ink)]"}`}>
+            <span className="flex items-center gap-2.5">
+              {lines.length > 1 && <span className="tnum w-4 flex-none text-center text-[0.78rem] font-bold text-quiet">{line.slot}</span>}
+              <Swatch hex={line.filament.colourHex} size={22} />
+              <FilamentName line={line} />
+            </span>
+            <LineNote line={line} />
+          </li>
+        ))}
+      </ul>
+      <p className="m-0 text-[0.8rem] text-quiet">Pick other spools in the colour strip on the plate.</p>
+    </section>
+  );
+}
+
+type HotendRow = { line: FilamentLine; options: HotendOption[]; chosen: HotendOption | undefined; moves: boolean };
+
+/** H2C: one row per filament, with the hotend to print it, as Bambu Studio has it. */
+function HotendTable({ rows, onPick }: { rows: HotendRow[]; onPick: (slot: number, id: number) => void }) {
+  return (
+    <section aria-label="Filaments and nozzles" className="flex flex-col gap-2">
+      <h3 className="font-hand m-0 text-[1rem] leading-none">Filaments and nozzles</h3>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {rows.map(({ line, options, chosen, moves }) => (
+          <li key={line.slot} className={`px grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 p-2.5 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,15rem)] ${line.problem ? "bg-back-wash/60 [--px-c:var(--color-back)]" : "bg-card [--px-c:var(--color-ink)]"}`}>
+            <Swatch hex={line.filament.colourHex} size={22} />
+            <FilamentName line={line} />
+            <div className="col-span-2 sm:col-span-1">
+              {options.length ? (
+                <Select
+                  label={`Nozzle for ${line.filament.material} · ${line.filament.colourName}`}
+                  hideLabel
+                  size="s"
+                  value={chosen ? String(chosen.id) : null}
+                  placeholder="No nozzle can print it"
+                  onChange={(id) => onPick(line.slot, Number(id))}
+                  options={options.map((o) => ({ value: String(o.id), label: o.label, hint: o.blocked ?? undefined, disabled: Boolean(o.blocked) }))}
+                />
+              ) : (
+                <span className="text-[0.8rem] text-quiet">The printer has not said which nozzles are on.</span>
+              )}
+            </div>
+            {(moves || line.problem || line.warning) && (
+              <div className="col-span-2 flex flex-col gap-1 sm:col-span-3">
+                <LineNote line={line} />
+                {moves && <p className="m-0 text-[0.78rem] text-quiet">Sliced for the {line.filament.extruder === 0 ? "right" : "left"} nozzle: it is sliced again first.</p>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -239,7 +289,19 @@ function PlateStrip({ plate, printer }: { plate: SendFor; printer: PrinterView |
           <span className="min-w-0 truncate text-[1.02rem] font-semibold">{plate.what}</span>
           {plate.code && plate.what !== plate.code && <span className="font-mono text-[0.78rem] text-quiet">{plate.code}</span>}
         </div>
-        <FilamentChip material={plate.filament} colourName={plate.colourName} colourHex={plate.colourHex} />
+        {(plate.filaments?.length ?? 0) > 1 ? (
+          <span className="inline-flex items-center gap-1.5 text-[0.88rem]">
+            <span className="flex -space-x-1">
+              {plate.filaments!.map((f, i) => (
+                <Swatch key={i} hex={f.colourHex} size={12} />
+              ))}
+            </span>
+            <span className="font-semibold">{plate.filament}</span>
+            <span className="text-quiet">· {plate.filaments!.length} colours</span>
+          </span>
+        ) : (
+          <FilamentChip material={plate.filament} colourName={plate.filaments?.[0]?.colourName ?? plate.colourName} colourHex={plate.filaments?.[0]?.colourHex ?? plate.colourHex} />
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.82rem] text-quiet">
           {sliced ? (
             <>
@@ -277,37 +339,6 @@ function ZoneNote({ children }: { children: ReactNode }) {
   );
 }
 
-/** One spool to print from: a swatch card, or a greyed one with the reason. */
-function SourceCard({ row, plate, best, on, onPick }: { row: SendRow; plate: SendFor; best: boolean; on: boolean; onPick: () => void }) {
-  const { title, detail } = rowWords(row.source, row.unknown);
-  const off = Boolean(row.reason);
-  const otherColour = !off && Boolean(rowWarning(row, plate.filament, plate.colourHex));
-  // An empty one says so in its title.
-  const words = off ? (row.source.loaded ? row.reason : null) : row.note;
-  return (
-    <label
-      className={`px group relative flex min-w-0 flex-col gap-1.5 p-2.5 ${off ? "cursor-not-allowed bg-well/60 [--px-c:var(--color-rule)]" : "cursor-pointer"} ${
-        on ? "bg-link-wash [--px-b:2.5px] [--px-c:var(--color-link)] [--px-d:3px] [--px-dc:var(--color-link)]" : off ? "" : "bg-card [--px-c:var(--color-ink)] [--px-d:2px] [--px-dc:var(--color-ink)] hover:-translate-y-px hover:[--px-d:3px]"
-      } has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-link`}
-    >
-      <input type="radio" name="send-source" className="sr-only" checked={on} disabled={off} onChange={onPick} />
-      <span className="flex items-center justify-between gap-2">
-        <Swatch hex={row.source.loaded ? row.source.colour : null} size={26} className={off ? "opacity-40" : ""} />
-        {on ? (
-          <PixelIcon name="check" size={16} className="text-link" label="Picked" />
-        ) : best && !off && !otherColour ? (
-          <span className="text-[0.7rem] font-semibold text-done-deep">Best match</span>
-        ) : otherColour ? (
-          <span className="text-[0.7rem] font-semibold text-run-deep">Other colour</span>
-        ) : null}
-      </span>
-      <span className={`line-clamp-2 text-[0.86rem] font-semibold leading-tight ${off ? "text-faint" : ""}`}>{title}</span>
-      {detail && <span className="text-[0.74rem] leading-snug text-quiet">{detail}</span>}
-      {words && <span className={`text-[0.74rem] leading-snug ${off ? "text-faint" : "text-quiet"}`}>{words}</span>}
-    </label>
-  );
-}
-
 /** The start-up checks, folded into one row that says what is on. */
 function MoreOptions({ checks, onChange, bambu }: { checks: StartChecks; onChange: (patch: Partial<StartChecks>) => void; bambu: boolean }) {
   const on = [checks.bedLevelling && "Bed levelling", checks.flowCali && "flow test", checks.timelapse && "timelapse"].filter((x): x is string => Boolean(x));
@@ -333,8 +364,9 @@ function MoreOptions({ checks, onChange, bambu }: { checks: StartChecks; onChang
 
 /** What a plate's send dialog shows about it. */
 export const sendFor = (
-  plate: Pick<PlateView, "code" | "name" | "filament" | "colourName" | "colourHex" | "printer" | "extruder" | "nozzle" | "reach" | "pictureUrl" | "grams" | "seconds">,
+  plate: Pick<PlateView, "code" | "name" | "filament" | "colourName" | "colourHex" | "printer" | "extruder" | "nozzle" | "reach" | "pictureUrl" | "grams" | "seconds"> & Partial<Pick<PlateView, "filaments">>,
 ): SendFor => ({
+  filaments: plate.filaments,
   what: plate.name,
   code: plate.code,
   extruder: plate.extruder,
