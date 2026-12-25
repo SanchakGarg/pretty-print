@@ -95,17 +95,13 @@ export function PlateCard({
             <Link
               to={`/plates/${plate.code}`}
               className="block truncate text-[1.02rem] font-bold leading-tight text-text no-underline outline-none after:absolute after:inset-0 after:content-[''] group-hover:text-link"
-              title={plate.name}
             >
               {plate.name}
             </Link>
             <div className="mt-0.5 font-mono text-[0.8rem] text-faint">
               {plate.code}
             </div>
-            <div
-              className="mt-1 truncate text-[0.88rem] text-quiet"
-              title={titles.join(", ")}
-            >
+            <div className="mt-1 truncate text-[0.88rem] text-quiet">
               {titles.length
                 ? prints > 2
                   ? `${titles.slice(0, 2).join(", ")} and ${prints - 2} more`
