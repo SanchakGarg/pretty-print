@@ -1,9 +1,8 @@
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { Spool3D } from "@client/ui/spool";
 import type { PlateFilament } from "@shared/api";
-import { family } from "@shared/tray-match";
 
-import { fromSpool, sameMaterial, slotOfSpool, type Spool } from "./filaments";
+import { fromSpool, slotOfSpool, type Spool } from "./filaments";
 
 /*
  * The colours loaded on the printer, in a strip under the object tools: a
@@ -12,7 +11,7 @@ import { fromSpool, sameMaterial, slotOfSpool, type Spool } from "./filaments";
  *   one     a one-nozzle printer: the spool becomes the plate's filament
  *   colours several nozzles: the picked objects print in it
  *   brush   painting colour: it is the brush's colour
- * Spools of another material are greyed, with the reason.
+ * Spools the plate can't use (a material no plate prints) are greyed, with the reason.
  */
 
 export type StripMode = "one" | "colours" | "brush";
@@ -21,7 +20,6 @@ type Props = {
   spools: readonly Spool[];
   /** The plate's filaments, slot 1 first. */
   filaments: readonly PlateFilament[];
-  material: string;
   mode: StripMode;
   /** The base slots of the objects picked ("colours"). */
   picked: readonly number[];
@@ -32,8 +30,8 @@ type Props = {
   onSpool: (spool: Spool) => void;
   /** A filament of the plate that no loaded spool holds (it was loaded once, or never was). */
   onSlot: (slot: number) => void;
-  /** Why a spool can't be used on this plate; missing: when it is another material than the plate's. */
-  blocked?: (spool: Spool) => string | null;
+  /** Why a spool can't be used on this plate, or null when it can (the builder decides: another material may join or switch it). */
+  blocked: (spool: Spool) => string | null;
   /** bar: a row under the paint bar; panel: in the settings panel, under the nozzles. */
   place?: "bar" | "panel";
 };
@@ -41,7 +39,7 @@ type Props = {
 const SHAPE = "rounded-[9px_4px_8px_5px/5px_8px_4px_9px]";
 const ON = "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]";
 
-export function ColourStrip({ spools, filaments, material, mode, picked, pickedCount, brush, onSpool, onSlot, blocked, place = "bar" }: Props) {
+export function ColourStrip({ spools, filaments, mode, picked, pickedCount, brush, onSpool, onSlot, blocked, place = "bar" }: Props) {
   // The plate's filaments no spool holds now: still colours on the plate, so they stay to pick.
   const loose = filaments.map((f, i) => ({ f, slot: i + 1 })).filter(({ f }) => !spools.some((s) => fromSpool(f, s)));
   const several = mode !== "one";
@@ -69,7 +67,7 @@ export function ColourStrip({ spools, filaments, material, mode, picked, pickedC
         if (!spool.type) return <EmptySlot key={spool.key} place={spool.place} />;
         const slot = slotOfSpool(filaments, spool);
         const on = slot > 0 && markedSlot(slot);
-        const why = blocked ? blocked(spool) : !sameMaterial(spool, material) ? `Holds ${family(spool.type) ?? spool.type}. This plate is ${family(material) ?? material}.` : null;
+        const why = blocked(spool);
         return (
           <Chip
             key={spool.key}

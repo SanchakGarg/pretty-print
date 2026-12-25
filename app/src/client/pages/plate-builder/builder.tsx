@@ -1123,7 +1123,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const toolWhy = (t: Tool) => (t === "colour" && !colourHere ? COLOUR_PAINT_OFF : null);
   const stripProps = {
     filaments: filaments[tab] ?? [],
-    material: here.material,
     mode: (!colourHere ? "one" : tool === "colour" ? "brush" : "colours") as "one" | "brush" | "colours",
     picked: pickedParts().map((id) => layout.paint[id]?.colour?.base ?? 1),
     pickedCount: picked.size,
@@ -1143,13 +1142,13 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     <ColourStrip
       spools={spoolsHere(tab)}
       filaments={filaments[tab] ?? []}
-      material={here.material}
       mode={!colourHere ? "one" : tool === "colour" ? "brush" : "colours"}
       picked={pickedParts().map((id) => layout.paint[id]?.colour?.base ?? 1)}
       pickedCount={picked.size}
       brush={brush}
       onSpool={pickSpool}
       onSlot={(slot) => colourHere && applySlot(slot)}
+      blocked={spoolBlocked}
     />
   );
   const cloneWhyOf = (copyIds: string[]) => {
