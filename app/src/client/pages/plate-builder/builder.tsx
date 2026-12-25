@@ -1039,6 +1039,20 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /** Why a tool is off on this printer, whatever is picked: colour needs several nozzles or toolheads. */
   const toolWhy = (t: Tool) => (t === "colour" && !colourHere ? COLOUR_PAINT_OFF : null);
+  const stripProps = {
+    filaments: filaments[tab] ?? [],
+    material: here.material,
+    mode: (!colourHere ? "one" : tool === "colour" ? "brush" : "colours") as "one" | "brush" | "colours",
+    picked: pickedParts().map((id) => layout.paint[id]?.colour?.base ?? 1),
+    pickedCount: picked.size,
+    brush,
+    onSpool: pickSpool,
+    onSlot: (slot: number) => colourHere && applySlot(slot),
+  };
+  // The panel lists AMS spools only: a toolhead printer's filaments are already on its toolheads there.
+  const amsSpools = spoolsHere(tab).filter((s) => s.tray !== null);
+  const amsStrip = amsSpools.length > 0 && <ColourStrip place="panel" spools={amsSpools} {...stripProps} />;
+  // While painting colour, every loaded colour (toolheads too) is the brush's palette.
   const strip = (spoolsHere(tab).length > 0 || (colourHere && (filaments[tab]?.length ?? 0) > 1)) && (
     <ColourStrip
       spools={spoolsHere(tab)}
@@ -1260,7 +1274,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               arrange={{ off: arrangeOff, slicer: slicerName(printer.engine), turn: turnToFit, onTurn: rememberTurn, spacing, onSpacing: rememberSpacing, run: arrange }}
               status={barStatus}
               toolOff={toolWhy}
-              below={strip || undefined}
             />
           )}
           {plate && news && <PlateNews plate={plate} news={news} />}
@@ -1385,6 +1398,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               reach={checks[tab]!.reach}
               choices={choices[tab]!}
               onChoose={choose}
+              loaded={amsStrip || undefined}
             />
           </Card>
         </div>

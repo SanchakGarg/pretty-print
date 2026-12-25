@@ -32,12 +32,14 @@ type Props = {
   onSpool: (spool: Spool) => void;
   /** A filament of the plate that no loaded spool holds (it was loaded once, or never was). */
   onSlot: (slot: number) => void;
+  /** bar: a row under the paint bar; panel: in the settings panel, under the nozzles. */
+  place?: "bar" | "panel";
 };
 
 const SHAPE = "rounded-[9px_4px_8px_5px/5px_8px_4px_9px]";
 const ON = "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]";
 
-export function ColourStrip({ spools, filaments, material, mode, picked, pickedCount, brush, onSpool, onSlot }: Props) {
+export function ColourStrip({ spools, filaments, material, mode, picked, pickedCount, brush, onSpool, onSlot, place = "bar" }: Props) {
   // The plate's filaments no spool holds now: still colours on the plate, so they stay to pick.
   const loose = filaments.map((f, i) => ({ f, slot: i + 1 })).filter(({ f }) => !spools.some((s) => fromSpool(f, s)));
   const several = mode !== "one";
@@ -50,9 +52,14 @@ export function ColourStrip({ spools, filaments, material, mode, picked, pickedC
         : pickedCount
           ? `Click a colour for the ${pickedCount === 1 ? "picked object" : `${pickedCount} picked objects`}.`
           : "Pick objects, then click a colour for them.";
+  const panel = place === "panel";
   return (
-    <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-rule/60 px-2 py-1.5 sm:px-3" role="group" aria-label="Colours on the printer">
-      <span className="font-hand mr-1 flex items-center gap-1 text-[0.9rem] leading-none text-quiet">
+    <div
+      className={panel ? "flex flex-wrap items-center gap-x-1 gap-y-1" : "flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-rule/60 px-2 py-1.5 sm:px-3"}
+      role="group"
+      aria-label="Colours on the printer"
+    >
+      <span className={panel ? "mb-1 flex basis-full items-center gap-1 text-[0.86rem] font-semibold" : "font-hand mr-1 flex items-center gap-1 text-[0.9rem] leading-none text-quiet"}>
         <PixelIcon name="spool" size={16} />
         Loaded
       </span>
@@ -88,7 +95,7 @@ export function ColourStrip({ spools, filaments, material, mode, picked, pickedC
           onClick={() => onSlot(slot)}
         />
       ))}
-      <span className="ml-auto hidden px-1 text-[0.78rem] leading-snug text-quiet @lg:inline">{hint}</span>
+      <span className={panel ? "mt-1 basis-full text-[0.8rem] leading-snug text-quiet" : "ml-auto hidden px-1 text-[0.78rem] leading-snug text-quiet @lg:inline"}>{hint}</span>
     </div>
   );
 }

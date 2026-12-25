@@ -45,6 +45,8 @@ type Props = {
   reach?: number[] | null;
   choices: Choices;
   onChoose: (next: Choices) => void;
+  /** The AMS spools loaded on the printer, shown under the nozzles. */
+  loaded?: ReactNode;
 };
 
 /** The marker colour of each section's title: a dot and the word, so colour is never the only cue. */
@@ -74,7 +76,7 @@ function Section({ tone, title, children }: { tone: keyof typeof SECTION_TONE; t
 const AUTO = "auto";
 
 /** How one plate prints, in sections: everything is in view, nothing folded away. */
-export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose }: Props) {
+export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded }: Props) {
   const toast = useToast();
   const printer = options.find((p) => p.code === asGiven.printerCode) ?? options[0]!;
   // A value no select offers (another printer's profile, an old plate's) shows as the nearest one it does, never blank.
@@ -173,6 +175,7 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
             onChange={(extruder) => set({ extruder })}
           />
         )}
+        {loaded}
         <Select
           label="Filament profile"
           value={choices.filamentPreset || null}
