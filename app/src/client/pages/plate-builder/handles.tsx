@@ -1,6 +1,6 @@
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Quaternion, Vector3, type Group, type Object3D } from "three";
+import { AlwaysStencilFunc, EqualStencilFunc, KeepStencilOp, Quaternion, ReplaceStencilOp, Vector3, type Group, type Object3D, type WebGLRenderer } from "three";
 
 import type { Vec3 } from "@shared/geometry/types";
 
@@ -11,6 +11,13 @@ const STOP = 5;
 /** How big a knob looks, and how thick a stalk, as a share of its distance from the eye: the same on screen at any zoom. */
 const KNOB = 0.016;
 const STALK = 0.0022;
+/**
+ * The stencil bit a stalk sets where it is seen. Knobs show through the model,
+ * but not through a stalk in front of them: after the model, the depth is
+ * wiped and only the seen bits of the stalks are put back, for the knobs to
+ * be tested against. (The bed's shadow uses bit 1.)
+ */
+const SEEN = 4;
 /** 1% to 1000%. */
 const MIN = 0.01;
 const MAX = 10;
@@ -156,6 +163,11 @@ export function ScaleHandles({
 
   return (
     <group position={centre} quaternion={turn}>
+      {/* Wipes the depth just before the knobs, so the model no longer hides them. */}
+      <mesh raycast={() => null} frustumCulled={false} renderOrder={38} onBeforeRender={(gl: WebGLRenderer) => gl.clearDepth()}>
+        <bufferGeometry />
+        <meshBasicMaterial transparent colorWrite={false} depthWrite={false} depthTest={false} />
+      </mesh>
       {HANDLES.map(({ kind, colour }, n) => {
         const at = spot(kind);
         const s = over === kind || pull.current?.kind === kind ? 1.35 : 1;
@@ -184,15 +196,16 @@ export function ScaleHandles({
                 <boxGeometry args={[s * 3, s * 3, s * 3]} />
                 <meshBasicMaterial transparent opacity={0} depthWrite={false} />
               </mesh>
-              {/* An ink cube with a coloured one inside it, drawn over everything so it can always be grabbed.
-                  Without the depth test nothing is written to depth either, so they go last of all (the see-through pass, high order). */}
+              {/* An ink cube with a coloured one inside it, seen through the model so it can always be grabbed,
+                  but behind any stalk in front of it. They test against the stalks' depth only and write none,
+                  so the ink cube never hides the colour one; they go last of all (the see-through pass, high order). */}
               <mesh raycast={() => null} renderOrder={40}>
                 <boxGeometry args={[s * 1.45, s * 1.45, s * 1.45]} />
-                <meshBasicMaterial color="#17172b" transparent depthTest={false} depthWrite={false} toneMapped={false} />
+                <meshBasicMaterial color="#17172b" transparent depthWrite={false} toneMapped={false} />
               </mesh>
               <mesh raycast={() => null} renderOrder={41}>
                 <boxGeometry args={[s, s, s]} />
-                <meshBasicMaterial color={colour} transparent depthTest={false} depthWrite={false} toneMapped={false} />
+                <meshBasicMaterial color={colour} transparent depthWrite={false} toneMapped={false} />
               </mesh>
             </group>
           </group>
@@ -212,7 +225,31 @@ function Stalk({ to, colour, grip }: { to: Vector3; colour: string; grip: (g: Ob
     <group position={mid} quaternion={turn} ref={(g) => void grip(g)}>
       <mesh raycast={() => null} renderOrder={4}>
         <cylinderGeometry args={[thick * 2.2, thick * 2.2, length, 8]} />
-        <meshBasicMaterial color="#17172b" toneMapped={false} />
+        <meshBasicMaterial
+          color="#17172b"
+          toneMapped={false}
+          stencilWrite
+          stencilRef={SEEN}
+          stencilWriteMask={SEEN}
+          stencilFunc={AlwaysStencilFunc}
+          stencilZPass={ReplaceStencilOp}
+        />
+      </mesh>
+      {/* Its depth again after the wipe, only where it was seen: the knobs behind it hide. */}
+      <mesh raycast={() => null} renderOrder={39}>
+        <cylinderGeometry args={[thick * 2.2, thick * 2.2, length, 8]} />
+        <meshBasicMaterial
+          transparent
+          colorWrite={false}
+          stencilWrite
+          stencilRef={SEEN}
+          stencilFuncMask={SEEN}
+          stencilWriteMask={0}
+          stencilFunc={EqualStencilFunc}
+          stencilFail={KeepStencilOp}
+          stencilZFail={KeepStencilOp}
+          stencilZPass={KeepStencilOp}
+        />
       </mesh>
       <mesh raycast={() => null} renderOrder={5}>
         <cylinderGeometry args={[thick, thick, length, 8]} />
