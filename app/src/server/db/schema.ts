@@ -26,7 +26,7 @@ const updated = () =>
     .defaultNow()
     .$onUpdate(() => new Date());
 
-export const userRole = pgEnum("user_role", ["admin", "member"]);
+export const userRole = pgEnum("user_role", ["admin", "member", "maker"]);
 
 export const users = pgTable("users", {
   id: id(),

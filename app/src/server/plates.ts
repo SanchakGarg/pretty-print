@@ -75,8 +75,9 @@ export async function getPlateById(id: string): Promise<PlateRow | null> {
 }
 
 /** Newest first. Taken-apart plates only when asked for. */
-export async function listPlates(opts: { status?: PlateStatus; includeCancelled?: boolean } = {}): Promise<PlateView[]> {
-  const where: SQL | undefined = opts.status ? eq(plates.status, opts.status) : opts.includeCancelled ? undefined : notInArray(plates.status, ["cancelled"]);
+export async function listPlates(opts: { status?: PlateStatus; includeCancelled?: boolean; createdBy?: string } = {}): Promise<PlateView[]> {
+  const byStatus: SQL | undefined = opts.status ? eq(plates.status, opts.status) : opts.includeCancelled ? undefined : notInArray(plates.status, ["cancelled"]);
+  const where = opts.createdBy ? and(byStatus, eq(plates.createdBy, opts.createdBy)) : byStatus;
   const rows = await db.select().from(plates).where(where).orderBy(desc(plates.createdAt)).limit(300);
   return (await withEverything(rows)).map(toPlateView);
 }

@@ -58,3 +58,6 @@ export function zitadelConfig(env: NodeJS.ProcessEnv = process.env): ZitadelConf
 
 /** The role key in the Zitadel project that makes someone an admin. Everyone else who signs in is a member. */
 export const ADMIN_ROLE = () => value(process.env, "ZITADEL_ADMIN_ROLE") || "admin";
+
+/** The role key in the Zitadel project that makes someone a maker: they get the Slicer and print their own plates. */
+export const MAKER_ROLE = () => value(process.env, "ZITADEL_MAKER_ROLE") || "maker";

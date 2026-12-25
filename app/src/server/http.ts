@@ -105,6 +105,13 @@ export const signedIn: MiddlewareHandler = async (c, next) => {
   await next();
 };
 
+/** Everything behind this answers 404 to anyone who is not a maker or an admin. */
+export const slicerOnly: MiddlewareHandler = async (c, next) => {
+  const user = await viewer(c);
+  if (user.role !== "admin" && user.role !== "maker") throw notFound();
+  await next();
+};
+
 /** Everything behind this answers 404 to members: it does not confirm what exists. */
 export const adminOnly: MiddlewareHandler = async (c, next) => {
   const user = await viewer(c);

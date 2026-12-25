@@ -11,8 +11,9 @@ import { HttpError, body, notFound, signedIn, viewer } from "@server/http";
 import { withCode } from "@server/ids";
 import { findJob, listJobs, toJobView, viewJobByCode, weighPart } from "@server/jobs";
 import { MODEL_PATH_RE, dataPath, removeStored } from "@server/storage";
-import type { JobQuery, JobUpdate, NewJobInput, PartRejection, PartUpdate } from "@shared/api";
+import type { AddPartsInput, JobQuery, JobUpdate, NewJobInput, PartRejection, PartUpdate } from "@shared/api";
 import { FILAMENT_IDS, colourOf } from "@shared/filaments";
+import { canSlice } from "@shared/roles";
 import { HOLDING_PLATE_STATUSES, JOB_FILTERS, PLATE_COUNTS_AS } from "@shared/progress";
 import { SETTABLE_JOB_STATES, WITHDRAWABLE_JOB_STATES, type JobState } from "@shared/status";
 
@@ -39,7 +40,43 @@ const NewJob = z.object({
   title: z.string().trim().min(1, "Give it a name.").max(120, "Keep the name under 120 letters."),
   note: z.string().trim().max(2000, "Keep the note under 2000 letters.").default(""),
   parts: z.array(NewPart).min(1, "Add at least one file.").max(20, "20 files at most in one print."),
+  direct: z.boolean().optional(),
 }) satisfies z.ZodType<NewJobInput, unknown>;
+
+const AddParts = z.object({
+  parts: z.array(NewPart).min(1, "Add at least one file.").max(20, "20 files at most at once."),
+}) satisfies z.ZodType<AddPartsInput, unknown>;
+
+/** Every part's colour and file, checked; the first problem per field, in words. */
+function checkParts(list: z.infer<typeof NewPart>[]) {
+  const fields: Record<string, string> = {};
+  const parts = list.map((part, i) => {
+    const colour = colourOf(part.material, part.colourName);
+    if (!colour) fields[`parts.${i}.colourName`] = "Pick a colour.";
+    if (!part.upload.path.includes(part.upload.id) || !fs.existsSync(dataPath(part.upload.path))) fields[`parts.${i}.upload`] = "This file has gone missing. Add it again.";
+    return { part, colour: colour! };
+  });
+  if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0]!, fields);
+  return parts;
+}
+
+/** The rows for checked parts of a job, numbered on from `after`. */
+const partRows = (jobId: string, parts: ReturnType<typeof checkParts>, after = 0) =>
+  parts.map(({ part, colour }, i) => ({
+    jobId,
+    n: after + i + 1,
+    modelPath: part.upload.path,
+    modelName: part.upload.name,
+    modelBytes: part.upload.bytes,
+    modelFormat: part.upload.format,
+    size: part.size ?? null,
+    grams: part.grams ?? null,
+    weighState: part.grams != null ? ("done" as const) : ("pending" as const),
+    quantity: part.quantity,
+    material: part.material,
+    colourName: colour.name,
+    colourHex: colour.hex,
+  }));
 
 /** Remarks are only for rejecting, and even then saying why is up to the admin. */
 const Update = z.object({
@@ -93,42 +130,20 @@ export const jobRoutes = new Hono()
   .post("/", async (c) => {
     const data = await body(c, NewJob);
     const owner = await viewer(c);
-    const fields: Record<string, string> = {};
-    const parts = data.parts.map((part, i) => {
-      const colour = colourOf(part.material, part.colourName);
-      if (!colour) fields[`parts.${i}.colourName`] = "Pick a colour.";
-      if (!part.upload.path.includes(part.upload.id) || !fs.existsSync(dataPath(part.upload.path))) fields[`parts.${i}.upload`] = "This file has gone missing. Add it again.";
-      return { part, colour };
-    });
-    if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0]!, fields);
+    const parts = checkParts(data.parts);
+    // From the Slicer, a maker's or admin's print is approved as it is made; everyone else's waits for review.
+    const state = data.direct && canSlice(owner.role) ? ("active" as const) : ("review" as const);
 
     const job = await db.transaction((tx) =>
       withCode("job", (code) =>
         tx.transaction(async (sp) => {
           const [row] = await sp
             .insert(jobs)
-            // Every new print waits for an admin to check it before it joins the queue.
-            .values({ code, ownerId: owner.id, title: data.title, note: data.note, demo: owner.demo, state: "review" })
+            .values({ code, ownerId: owner.id, title: data.title, note: data.note, demo: owner.demo, state, stateChangedAt: state === "active" ? new Date() : null })
             .returning();
           const inserted = await sp
             .insert(jobParts)
-            .values(
-              parts.map(({ part, colour }, i) => ({
-                jobId: row!.id,
-                n: i + 1,
-                modelPath: part.upload.path,
-                modelName: part.upload.name,
-                modelBytes: part.upload.bytes,
-                modelFormat: part.upload.format,
-                size: part.size ?? null,
-                grams: part.grams ?? null,
-                weighState: part.grams != null ? ("done" as const) : ("pending" as const),
-                quantity: part.quantity,
-                material: part.material,
-                colourName: colour!.name,
-                colourHex: colour!.hex,
-              })),
-            )
+            .values(partRows(row!.id, parts))
             .returning({ id: jobParts.id, weighState: jobParts.weighState });
           return { row: row!, inserted };
         }),
@@ -137,6 +152,34 @@ export const jobRoutes = new Hono()
     for (const p of job.inserted) if (p.weighState === "pending") void weighPart(p.id);
     announce("jobs", "queue");
     return c.json(await viewJobByCode(job.row.code, owner), 201);
+  })
+
+  /**
+   * More files for a print that is in the queue, from the Slicer: a maker adds to their own, an admin to any.
+   * Members cannot: their prints go through review.
+   */
+  .post("/:code/parts", async (c) => {
+    const who = await viewer(c);
+    if (!canSlice(who.role)) throw notFound();
+    const loaded = await findJob(c.req.param("code"), who);
+    if (!loaded || (who.role !== "admin" && loaded.job.ownerId !== who.id)) throw notFound();
+    if (loaded.job.state !== "active") throw new HttpError(409, `${loaded.job.code} is not in the queue, so files cannot be added to it.`);
+    const data = await body(c, AddParts);
+    const parts = checkParts(data.parts);
+    const inserted = await db.transaction(async (tx) => {
+      // Locked so two adds at once do not take the same numbers.
+      await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, loaded.job.id)).for("update");
+      const [last] = await tx.select({ n: sql<number>`coalesce(max(${jobParts.n}), 0)`.mapWith(Number) }).from(jobParts).where(eq(jobParts.jobId, loaded.job.id));
+      const rows = await tx
+        .insert(jobParts)
+        .values(partRows(loaded.job.id, parts, last?.n ?? 0))
+        .returning({ id: jobParts.id, weighState: jobParts.weighState });
+      await tx.update(jobs).set({ updatedAt: new Date() }).where(eq(jobs.id, loaded.job.id));
+      return rows;
+    });
+    for (const p of inserted) if (p.weighState === "pending") void weighPart(p.id);
+    announce("jobs", "queue");
+    return c.json(await viewJobByCode(loaded.job.code, who), 201);
   })
 
   .get("/:code", async (c) => {

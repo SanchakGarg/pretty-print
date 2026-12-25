@@ -141,6 +141,13 @@
       "when": 1798193474080,
       "tag": "0019_bambu_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798194165053,
+      "tag": "0020_maker_role",
+      "breakpoints": true
     }
   ]
 }

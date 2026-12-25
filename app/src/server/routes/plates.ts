@@ -6,10 +6,10 @@ import { getLink } from "@server/bambu/monitor";
 import { PRINTER_PICTURE, pngSize, printerPictureProblem } from "@server/bambu/printer-picture";
 import { sendCommand } from "@server/bambu/send";
 import { db } from "@server/db";
-import { jobParts, jobs, plateObjects, plateParts, plates } from "@server/db/schema";
+import { jobParts, jobs, plateObjects, plateParts, plates, type User } from "@server/db/schema";
 import { ArrangeBody, arrangeOnBed } from "@server/arrange";
 import { announce } from "@server/events";
-import { HttpError, adminOnly, body, notFound, sendFile, viewer } from "@server/http";
+import { HttpError, body, notFound, sendFile, slicerOnly, viewer } from "@server/http";
 import { normaliseCode } from "@server/ids";
 import {
   DEMO_NEVER_SENT,
@@ -122,10 +122,29 @@ async function reopenJobs(tx: Tx, plateId: string) {
       .where(inArray(jobs.id, done.map((j) => j.id)));
 }
 
+/** A plate this person may work on: any for an admin, only their own for a maker. */
 async function need(c: Context): Promise<PlateRow> {
   const plate = await getPlate(normaliseCode(c.req.param("code") ?? ""));
   if (!plate) throw notFound();
+  const who = await viewer(c);
+  if (who.role !== "admin" && plate.createdBy !== who.id) throw notFound();
   return plate;
+}
+
+/**
+ * A maker only puts their own prints on plates, and only ones in the queue: they cannot approve
+ * or print anyone else's. Admins may use any part (claimCopies still checks it can be printed).
+ */
+async function ownPartsOnly(tx: Pick<Tx, "select"> | typeof db, who: User, partIds: readonly string[]) {
+  if (who.role === "admin" || partIds.length === 0) return;
+  const ids = [...new Set(partIds)];
+  const rows = await tx
+    .select({ id: jobParts.id, ownerId: jobs.ownerId, state: jobs.state })
+    .from(jobParts)
+    .innerJoin(jobs, eq(jobs.id, jobParts.jobId))
+    .where(inArray(jobParts.id, ids));
+  const fine = rows.filter((r) => r.ownerId === who.id && (r.state === "active" || r.state === "done"));
+  if (fine.length !== ids.length) throw new HttpError(404, "Some of those parts are not yours to print.");
 }
 
 const detail = async (id: string) => toPlateDetail((await getPlateById(id))!);
@@ -190,12 +209,15 @@ const afterSave = (input: { after?: AfterSave; send?: SendInput }) => {
 };
 
 export const plateRoutes = new Hono()
-  .use(adminOnly)
+  .use(slicerOnly)
 
+  /** Every plate for an admin (only their own with ?mine=1); a maker's own plates for a maker. */
   .get("/", async (c) => {
+    const who = await viewer(c);
     const status = c.req.query("status");
     if (status && !(PLATE_STATUSES as readonly string[]).includes(status)) throw new HttpError(400, "No such plate status.");
-    return c.json(await listPlates({ status: status as PlateStatus | undefined, includeCancelled: c.req.query("include") === "cancelled" }));
+    const mine = who.role !== "admin" || c.req.query("mine") === "1";
+    return c.json(await listPlates({ status: status as PlateStatus | undefined, includeCancelled: c.req.query("include") === "cancelled", createdBy: mine ? who.id : undefined }));
   })
 
   /**
@@ -207,6 +229,7 @@ export const plateRoutes = new Hono()
     const admin = await viewer(c);
     const resolved = await Promise.all(data.plates.map(resolvePlateInput));
     const ids = await inTransaction(async (tx) => {
+      await ownPartsOnly(tx, admin, data.plates.flatMap((p) => p.parts.map((part) => part.partId)));
       for (const plate of data.plates) plate.parts = await doneAsExtras(tx, plate.parts);
       await claimCopies(tx, wanted(data.plates));
       const names = await namesFor(tx, data.plates.map((p) => p.name));
@@ -263,6 +286,7 @@ export const plateRoutes = new Hono()
     await inTransaction(async (tx) => {
       const locked = await lock(tx, plate.id);
       if (!editable(locked.status)) throw new HttpError(409, "It was taken apart a moment ago, so it cannot be changed.");
+      await ownPartsOnly(tx, me, input.parts.map((part) => part.partId));
       // Printed: its jobs were marked done. They are not any more, as it will be printed again.
       if (locked.status === "printed") await reopenJobs(tx, plate.id);
       input.parts = await doneAsExtras(tx, input.parts);
@@ -391,6 +415,7 @@ export const plateRoutes = new Hono()
 
   /** Slice a demo plate for real, to preview it. It stays a demo plate, so the printer still turns it away. */
   .post("/:code/slice-demo", async (c) => {
+    if ((await viewer(c)).role !== "admin") throw notFound();
     const plate = await need(c);
     await sliceDemo(plate);
     return c.json(await detail(plate.id), 202);
@@ -438,6 +463,7 @@ export const plateRoutes = new Hono()
   .post("/:code/again", async (c) => {
     const plate = await need(c);
     const admin = await viewer(c);
+    await ownPartsOnly(db, admin, plate.items.map((i) => i.partId));
     const made = await printAgain(plate, admin.id);
     return c.json({ plate: await detail(made.id), left: made.left, resliced: made.resliced } satisfies PrintAgainResult, 201);
   })

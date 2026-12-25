@@ -43,7 +43,7 @@ Which sign-in the site has comes from the settings alone:
 
 How it works: OpenID Connect, authorization code with PKCE, done by our server. `/api/auth/login` sends the browser to Zitadel with a random state, nonce and PKCE challenge kept on our side (and a short-lived, HttpOnly cookie that ties them to this browser). Zitadel sends it back to `APP_URL/api/auth/callback` with a code; the server trades the code and the PKCE verifier for tokens at Zitadel's token address over HTTPS, checks the ID token's issuer, audience, nonce and expiry, and reads who it is (and their roles) from Zitadel's userinfo. The browser never holds a Zitadel token. A way back this browser did not start, or with the wrong state, is refused, so nobody can be signed in as someone else by a link. Signing out here also signs out at Zitadel.
 
-Who may sign in: everyone Zitadel lets sign in to the application. People with the role `admin` in the Zitadel project are admins (`ZITADEL_ADMIN_ROLE` renames it); everyone else is a member. So who can sign in to Zitadel decides who gets in. Name, email and role are copied from Zitadel at each sign-in. The first time, an existing account here with the same email is taken over, so people keep their prints. Removing someone in Zitadel stops new sign-ins; a sign-in already open lasts until `SESSION_HOURS` runs out.
+Who may sign in: everyone Zitadel lets sign in to the application. People with the role `admin` in the Zitadel project are admins (`ZITADEL_ADMIN_ROLE` renames it), people with the role `maker` are makers (`ZITADEL_MAKER_ROLE` renames it), and everyone else is a member. Makers get the Slicer: they put their own files on plates, slice and send them without review, and see only plates they made. So who can sign in to Zitadel decides who gets in. Name, email and role are copied from Zitadel at each sign-in. The first time, an existing account here with the same email is taken over, so people keep their prints. Removing someone in Zitadel stops new sign-ins; a sign-in already open lasts until `SESSION_HOURS` runs out.
 
 Setting up, in Zitadel:
 
@@ -70,5 +70,6 @@ Setting up, in Zitadel:
 | `SESSION_HOURS` | `24` | Sign-in lifetime |
 | `ZITADEL_URL`, `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, `APP_URL` | none | All set: sign-in on Zitadel's login page. None: test sign-in. |
 | `ZITADEL_ADMIN_ROLE` | `admin` | The role key in the Zitadel project that makes someone an admin; everyone else is a member |
+| `ZITADEL_MAKER_ROLE` | `maker` | The role key in the Zitadel project that makes someone a maker (the Slicer page) |
 | `ZITADEL_GOOGLE_DOMAINS` | none | Comma-separated email domains whose people get a Zitadel user made the first time they sign in with Google |
 | `RATE_*` | see above | Rate limits |

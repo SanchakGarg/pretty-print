@@ -84,6 +84,7 @@ services:
       ZITADEL_PROJECT_ID: ${ZITADEL_PROJECT_ID:-}
       APP_URL: ${APP_URL:-}
       ZITADEL_ADMIN_ROLE: ${ZITADEL_ADMIN_ROLE:-}
+      ZITADEL_MAKER_ROLE: ${ZITADEL_MAKER_ROLE:-}
     volumes:
       - appdata:/data
       - models:/models

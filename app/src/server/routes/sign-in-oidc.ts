@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
-import { ADMIN_ROLE } from "@server/auth/config";
+import { ADMIN_ROLE, MAKER_ROLE } from "@server/auth/config";
 import { localUserFor } from "@server/auth/local-user";
 import { OidcDown, randomToken, type Oidc, type Pending } from "@server/auth/oidc";
 import { HttpError, hashToken, signIn, signOut } from "@server/http";
@@ -31,8 +31,8 @@ setInterval(() => {
 /** Only a path on this site, never somewhere else. */
 const safeNext = (next: string | undefined) => (next && /^\/(?![/\\])/.test(next) && !next.startsWith("/sign-in") ? next : "/");
 
-/** Admin with the admin role in our Zitadel project; everyone else who signs in is a member. */
-const roleFrom = (roles: string[]): Role => (roles.includes(ADMIN_ROLE()) ? "admin" : "member");
+/** Admin with the admin role in our Zitadel project, maker with the maker role; everyone else who signs in is a member. */
+export const roleFrom = (roles: string[]): Role => (roles.includes(ADMIN_ROLE()) ? "admin" : roles.includes(MAKER_ROLE()) ? "maker" : "member");
 
 export function oidcRoutes(oidc: Oidc) {
   const app = oidc.config.appUrl;

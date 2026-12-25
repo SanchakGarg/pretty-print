@@ -14,7 +14,7 @@ import type { JobState, PlateStatus, SettableJobState, SettablePlateStatus } fro
  * except for parts, which use their id.
  */
 
-export type Role = "admin" | "member";
+export type Role = "admin" | "maker" | "member";
 export type Size3 = { x: number; y: number; z: number };
 
 /* ---------- people ---------- */
@@ -150,7 +150,10 @@ export type NewPartInput = {
   grams?: number | null;
 };
 
-export type NewJobInput = { title: string; note: string; parts: NewPartInput[] };
+/** `direct`: from the Slicer, by a maker or admin. It skips review and is in the queue at once. Ignored for members. */
+export type NewJobInput = { title: string; note: string; parts: NewPartInput[]; direct?: boolean };
+/** More files for one of your own Slicer prints. */
+export type AddPartsInput = { parts: NewPartInput[] };
 
 /**
  * Admins: approve ("active" from review), back to "review", reject (needs

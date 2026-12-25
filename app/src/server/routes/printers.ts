@@ -1,5 +1,5 @@
 import { and, count, eq, isNull, ne } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 
 import {
@@ -30,7 +30,7 @@ import { mergedValues } from "@server/profile-resolve";
 import { linkConfigured, linkKindOf } from "@server/links/config";
 import { tempHistoryOf } from "@server/links/temp-history";
 import { withCode } from "@server/ids";
-import { HttpError, adminOnly, body, notFound } from "@server/http";
+import { HttpError, adminOnly, body, notFound, slicerOnly, viewer } from "@server/http";
 import { normaliseCode } from "@server/ids";
 import { bedOf, listPrinters } from "@server/plates";
 import { lastOutsideRuns, printerJobs } from "@server/printer-jobs";
@@ -655,12 +655,22 @@ async function withTrays(cached: PrintOptions): Promise<PrintOptions> {
 
 const PrinterOrder = z.object({ codes: z.array(z.string().min(1).max(40)).min(1).max(200) });
 
+/**
+ * Makers build and send their own plates, so they may see the printers, the slicer's options, a printer's
+ * temperatures and ask it for news. Everything else here is for admins.
+ */
+export const makerMay = (method: string, path: string) =>
+  (method === "GET" && /\/printers(\/|\/options|\/[^/]+\/temps)?$/.test(path)) || (method === "POST" && /\/printers\/[^/]+\/sync$/.test(path));
+const printerGate: MiddlewareHandler = (c, next) => (makerMay(c.req.method, c.req.path) ? slicerOnly(c, next) : adminOnly(c, next));
+
 export const printerRoutes = new Hono()
-  .use(adminOnly)
+  .use(printerGate)
   .route("/:code/profiles", profileRoutes)
 
   .get("/", async (c) => {
-    const [rows, jobs, outside] = await Promise.all([listPrinters(), printerJobs(), lastOutsideRuns()]);
+    const admin = (await viewer(c)).role === "admin";
+    const [rows, jobs, outside] = await Promise.all([listPrinters(), printerJobs(), admin ? lastOutsideRuns() : new Map<string, OutsideRunView>()]);
+    // Prints started on the printer itself are in the admins' history, not for makers.
     return c.json(rows.map((p) => toView(p, jobs.get(p.id) ?? null, outside.get(p.id) ?? null)));
   })
 
