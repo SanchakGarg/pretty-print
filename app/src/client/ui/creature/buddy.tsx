@@ -196,7 +196,6 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
         role="button"
         tabIndex={0}
         aria-label={`${name}, your buddy. Press to make ${name} hop.`}
-        title={name}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
