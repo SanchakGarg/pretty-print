@@ -73,6 +73,8 @@ export function useHistory(start: () => Record<string, Layout>) {
   const layouts = useMemo(() => Object.fromEntries(Object.entries(lines).map(([tab, line]) => [tab, line.now])), [lines]);
   const canUndo = (tab: string) => Boolean(lines[tab]?.past.length);
   const canRedo = (tab: string) => Boolean(lines[tab]?.future.length);
+  /** How many steps back undo can go: a mark to stop at. */
+  const depth = (tab: string) => lines[tab]?.past.length ?? 0;
 
-  return { layouts, change, replace, replaceAll, undo, redo, canUndo, canRedo };
+  return { layouts, change, replace, replaceAll, undo, redo, canUndo, canRedo, depth };
 }

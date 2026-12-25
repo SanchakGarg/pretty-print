@@ -59,6 +59,8 @@ export function hotZonesOf(reach: readonly number[] | null, bed: Pick<PrinterBed
 export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onPaint, menuFor }: Props) {
   // The tools work on one object at a time: the only one picked.
   const chosen = selected.size === 1 ? (placed.find((p) => selected.has(p.copy.id)) ?? null) : null;
+  // Painting supports: only that object, on its own, with nothing else to touch.
+  const painting = tool === "paint" && chosen ? chosen : null;
   const [held, setHeld] = useState(false);
   const [angle, setAngle] = useState<number | null>(null);
   const [brush, setBrush] = useState<PaintBrush>("enforce");
@@ -100,7 +102,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const box = useRef<HTMLDivElement>(null);
   const right = useRef<{ at: Point; id: string | null; up: boolean; moved: boolean; waiting: boolean } | null>(null);
   const openMenu = (at: Point, ids: string[] | null, keyboard = false) => {
-    if (!menuFor) return;
+    if (!menuFor || painting) return;
     const label = ids ? (ids.length === 1 ? nameOf(ids[0]!) : `${ids.length} objects`) : "The bed";
     menu.open(at, menuFor(ids), { label, keyboard, from: box.current });
   };
@@ -149,6 +151,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
 
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    // The page's keys (undo, redo, Escape) are all there is while painting.
+    if (painting) return;
     if (isMenuKey(event)) {
       event.preventDefault();
       openMenu(anchorFor(event.currentTarget.getBoundingClientRect()), selected.size ? [...selected] : null, true);
@@ -172,8 +176,10 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
 
   const roomOnRight = Math.max(0, ...placed.map((p) => Math.ceil(p.transform.world.max[0] - bed.width)));
   const reach = heldReach !== null ? (JSON.parse(heldReach) as number[] | null) : bed.extruderAreas ? plateReach(placed.map((p) => p.transform.world), bed) : null;
-  const hotZones = hotZonesOf(reach, bed);
-  const parts = [...new Set(placed.map((p) => p.copy.partId))];
+  const hotZones = painting ? [] : hotZonesOf(reach, bed);
+  const shown = painting ? [painting] : placed;
+  const parts = [...new Set(shown.map((p) => p.copy.partId))];
+  const focus = painting ? { min: painting.transform.world.min, max: painting.transform.world.max } : null;
 
   return (
     <div
@@ -185,14 +191,14 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
       {...rightClick}
       className="relative size-full outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-link"
     >
-      <BedCanvas bed={bed} hotZones={hotZones} roomOnRight={roomOnRight} onEmptyClick={() => !tool && onPick(null)}>
+      <BedCanvas bed={bed} hotZones={hotZones} roomOnRight={painting ? 0 : roomOnRight} focus={focus} onEmptyClick={() => !tool && onPick(null)}>
         {parts.map((partId) => (
           <PartCopies
             key={partId}
-            copies={placed.filter((p) => p.copy.partId === partId)}
+            copies={shown.filter((p) => p.copy.partId === partId)}
             colour={colour}
             selected={selected}
-            wrong={wrong}
+            wrong={painting ? NO_TROUBLE : wrong}
             tool={tool}
             brush={brush}
             radius={SIZES[brushSize]}
@@ -289,7 +295,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
         </div>
       )}
 
-      {advice && !held && (
+      {advice && !held && !painting && (
         <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex justify-center">
           <p role="status" className="px px-rise flex items-center gap-2 bg-back-wash px-3.5 py-2 text-[0.9rem] font-semibold text-back-deep [--px-c:var(--color-back)]">
             <PixelIcon name="warning" size={18} />
@@ -306,6 +312,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
     </div>
   );
 }
+
+const NO_TROUBLE = new Map<string, Trouble>();
 
 const same = (a: Map<string, Trouble>, b: Map<string, Trouble>) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 

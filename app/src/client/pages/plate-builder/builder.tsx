@@ -88,9 +88,11 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const KEYS = keyWords(typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent));
 
 /** Typing somewhere, or in a dialog or menu: leave the keys alone. */
-function busyElsewhere(target: EventTarget | null) {
+function busyElsewhere(target: EventTarget | null, closedPickers = false) {
   const el = target as HTMLElement | null;
-  return Boolean(el?.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"], [role="combobox"]'));
+  // A closed dropdown keeps the focus after a choice; while painting, the keys still work there.
+  const picker = closedPickers ? "" : ', [role="combobox"]';
+  return Boolean(el?.closest?.(`input, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]${picker}`));
 }
 
 /** A save turned away because some copies went onto another plate meanwhile: the "Someone got there first" dialog. */
@@ -201,7 +203,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /* ----- what is on each plate ----- */
 
-  const { layouts, change, replace, replaceAll, undo, redo, canUndo, canRedo } = useHistory(() => Object.fromEntries(tabs.map((t) => [t.key, startLayout(t.parts)])));
+  const { layouts, change, replace, replaceAll, undo, redo, canUndo, canRedo, depth } = useHistory(() => Object.fromEntries(tabs.map((t) => [t.key, startLayout(t.parts)])));
   // Spots for copies without one, once a tab's models have all loaded (or the one holding it up is removed).
   useEffect(() => replaceAll((l, key) => settle(l, models, bedOf(key))), [loaded, layouts, replaceAll]);
 
@@ -252,6 +254,13 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   useEffect(() => {
     if (picked.size !== 1) setTool(null);
   }, [picked.size]);
+
+  // Painting supports undoes only its own strokes: it remembers how far back the history went when it began.
+  const paintFrom = useRef(0);
+  useEffect(() => {
+    if (tool === "paint") paintFrom.current = depth(tab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when painting starts
+  }, [tool, tab]);
 
   const pick = useCallback((id: string | null, adding = false) => {
     setSelected((before) => {
@@ -476,9 +485,22 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     // Looking at the slice, there is nothing here to pick or move.
-    if (e.defaultPrevented || adding || viewOf(tab) !== "edit" || busyElsewhere(e.target)) return;
+    const painting = tool === "paint";
+    if (e.defaultPrevented || adding || viewOf(tab) !== "edit" || busyElsewhere(e.target, painting)) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
+    // Painting supports: undo and redo its strokes, Escape or P to leave; nothing else.
+    if (painting) {
+      if (mod && key === "z" && !e.shiftKey) {
+        if (depth(tab) > paintFrom.current) undo(tab);
+      } else if (mod && ((key === "z" && e.shiftKey) || key === "y")) redo(tab);
+      // P on a dropdown picks from it by its first letter; only Escape leaves from there.
+      else if (e.key === "Escape" || (!mod && !e.altKey && !e.shiftKey && key === "p" && !busyElsewhere(e.target))) setTool(null);
+      // The rest (delete, arrange, the other tools) waits until painting is done.
+      else return;
+      e.preventDefault();
+      return;
+    }
     if ((e.key === "Delete" || e.key === "Backspace") && !mod && picked.size) remove([...picked]);
     else if (mod && key === "a") setSelected(new Set(layout.copies.map((c) => c.id)));
     // Copy what is picked, then paste to add a clone of each, as many times as you like.
@@ -567,6 +589,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const locked = lockedOf(tab);
   const plate = plateOf(tab);
   const view = viewOf(tab);
+  // Painting supports takes over the bed; everything else waits.
+  const painting = tool === "paint" && view === "edit";
   const sendReason = locked
     ? `It is with the ${plate?.printer.name ?? printer.name} now.`
     : plate?.sendQueued
@@ -780,6 +804,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const part = copy && partOf(copy.partId);
     return part ? `${part.modelName}, ${part.code} copy ${copy.n}` : "An object";
   };
+  const chosenName = painting && picked.size === 1 ? nameOf([...picked][0]!) : null;
   const rows: ObjectRow[] = layout.copies.flatMap((c) => {
     const part = partOf(c.partId);
     return part ? [{ id: c.id, name: part.modelName, partCode: part.code, n: c.n, wanted: part.quantity, material: part.material, colourName: part.colourName, colourHex: part.colourHex, thumb: thumbOf(part) }] : [];
@@ -853,7 +878,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             kind="ghost"
             size="l"
             icon="file"
-            disabled={Boolean(reason) || (busy !== null && busy !== "save")}
+            disabled={painting || Boolean(reason) || (busy !== null && busy !== "save")}
             busy={busy === "save" && "Saving"}
             onClick={() => void save()}
             title={reason ?? "Save it as it is, without slicing"}
@@ -863,7 +888,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           <Button
             size="l"
             icon="layers"
-            disabled={Boolean(reason) || (busy !== null && busy !== "slice")}
+            disabled={painting || Boolean(reason) || (busy !== null && busy !== "slice")}
             busy={busy === "slice" && "Starting"}
             onClick={() => void slice()}
             title={reason ?? "Slice it and look through its layers here"}
@@ -874,7 +899,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             kind="main"
             size="l"
             icon="send"
-            disabled={Boolean(sendReason) || busy !== null}
+            disabled={painting || Boolean(sendReason) || busy !== null}
             onClick={() => {
               setSendFailed(null);
               setAsking(true);
@@ -886,6 +911,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         </>
       }
     >
+      <div inert={painting} className={painting ? "pointer-events-none opacity-50 transition-opacity" : "transition-opacity"}>
       <div className="mb-4 flex items-start gap-3 bg-link-wash p-3 text-[0.9rem] text-text sm:hidden">
         <PixelIcon name="info" size={18} className="mt-0.5 text-link" />
         <p>The plate builder works best on a bigger screen. You can look around here, but dragging is easier with a mouse.</p>
@@ -951,6 +977,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         </div>
       )}
 
+      </div>
+
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_23rem]">
         <Card className="flex flex-col lg:sticky lg:top-6">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule px-3 py-2">
@@ -973,7 +1001,21 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             </span>
             <span className="flex-1" />
           </div>
-          {view === "edit" && (
+          {painting && chosenName && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-rule px-3 py-2">
+              <PixelIcon name="brush" size={20} />
+              <p className="min-w-0 flex-1 truncate text-[0.92rem]">
+                Painting supports on <span className="font-semibold">{chosenName}</span>
+              </p>
+              <Button size="s" kind="ghost" icon="undo" disabled={depth(tab) <= paintFrom.current} onClick={() => depth(tab) > paintFrom.current && undo(tab)} title="Undo the last stroke (⌘Z or Ctrl Z)">
+                Undo
+              </Button>
+              <Button size="s" kind="ghost" icon="redo" disabled={!canRedo(tab)} onClick={() => redo(tab)} title="Redo (⇧⌘Z or Ctrl Shift Z)">
+                Redo
+              </Button>
+            </div>
+          )}
+          {view === "edit" && !painting && (
             <Toolbar
               count={picked.size}
               tool={tool}
@@ -1052,12 +1094,14 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           </div>
           {view === "edit" && (
             <p className="hidden border-t border-rule px-3 py-2 text-[0.8rem] text-quiet lg:block">
-              Drag an object to move it, or pick it to use the tools. Drag the empty bed to look around; scroll to zoom.
+              {painting
+                ? "Drag on the object to paint; drag around it to turn it, right-drag to slide, scroll to zoom. Esc or Done when you're finished."
+                : "Drag an object to move it, or pick it to use the tools. Drag the empty bed to look around; scroll to zoom."}
             </p>
           )}
         </Card>
 
-        <div className="flex min-w-0 flex-col gap-5">
+        <div inert={painting} className={`flex min-w-0 flex-col gap-5 transition-opacity ${painting ? "pointer-events-none opacity-50" : ""}`}>
           <Card className="flex flex-col">
             <div className="flex items-center justify-between gap-2 border-b border-rule px-4 py-2.5">
               <h2 className="text-[1rem] font-bold">
