@@ -1,21 +1,39 @@
 import type { AmsTray } from "./printer-state";
 
-/** Filament types that print with each other's settings closely enough to count as a match. */
-const FAMILY: Record<string, string> = {
-  PLA: "PLA",
-  "PLA-S": "PLA",
-  "PLA-CF": "PLA",
-  "PLA+": "PLA",
-  PETG: "PETG",
-  "PETG-CF": "PETG",
-  ABS: "ABS",
-  ASA: "ASA",
-  TPU: "TPU",
-  PA: "PA",
-  PC: "PC",
-};
+/*
+ * What kind of filament a spool holds, from whatever a printer calls it. Bambu
+ * says "PLA" or "PETG-CF", but a spool set up by hand can be called anything
+ * with the material somewhere in it: "SnapSeed PLA", "eSUN PLA+", "PLA Silk",
+ * "Generic PET-G HF", "PA6-CF". The material is found as a word of its own,
+ * wherever it is, so a brand in front or a finish after never hides it.
+ */
 
-export const family = (type: string | null) => (type ? (FAMILY[type.toUpperCase()] ?? type.toUpperCase()) : null);
+/** A word (upper case) that names a kind of filament, and the kind it prints as. */
+function kindOfWord(word: string): string | null {
+  if (/^PLA(\+|S|PRO)?$/.test(word)) return "PLA";
+  if (word === "PETG" || word === "PET") return "PETG";
+  if (word === "ABS") return "ABS";
+  if (word === "ASA") return "ASA";
+  if (/^TPU\d*[A-Z]?$/.test(word)) return "TPU";
+  if (/^PA(\d+)?$/.test(word) || word === "PAHT" || word === "NYLON") return "PA";
+  if (word === "PC") return "PC";
+  return null;
+}
+
+/** The kind of filament a name says, or null when no word of it names one. */
+export function knownFamily(text: string | null | undefined): string | null {
+  if (!text) return null;
+  // "PET-G" and "PET G" are PETG; "+" stays on its word ("PLA+"); every other mark splits words ("PLA-CF", "SnapSeed_PLA").
+  const words = text.toUpperCase().replace(/\bPET[\s_-]?G\b/g, "PETG").split(/[^A-Z0-9+]+/).filter(Boolean);
+  for (const word of words) {
+    const kind = kindOfWord(word);
+    if (kind) return kind;
+  }
+  return null;
+}
+
+/** A spool's kind of filament ("SnapSeed PLA" is PLA), or the name itself in capitals when it names none. */
+export const family = (type: string | null) => (type ? (knownFamily(type) ?? type.toUpperCase()) : null);
 
 /** Two filament types print with each other's settings closely enough (any PLA with any PLA). False when either is not known. */
 export const sameFamily = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b) && family(a!) === family(b!);

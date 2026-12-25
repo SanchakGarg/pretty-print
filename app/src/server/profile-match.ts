@@ -4,6 +4,7 @@
  */
 import { COLOUR_REACH, colourDistance, hexOfColourId, isProfileColourId, nearestColour } from "@shared/profile-colours";
 import type { TrayMatch } from "@shared/profiles";
+import { knownFamily } from "@shared/tray-match";
 
 /** What a tray match needs to know of a profile. */
 export type MatchProfile = {
@@ -41,7 +42,10 @@ export function matchTray(tray: MatchTray, profiles: MatchProfile[], pick: TrayP
   }
   const byId = tray.infoIdx ? profiles.filter((p) => same(p.filamentId, tray.infoIdx)) : [];
   const how = byId.length ? "id" : "type";
-  const candidates = byId.length ? byId : tray.type ? profiles.filter((p) => same(p.filamentType, tray.type)) : [];
+  // Its type word for word first ("PLA-CF" to PLA-CF), else any profile of its kind ("SnapSeed PLA" to PLA).
+  const exact = tray.type ? profiles.filter((p) => same(p.filamentType, tray.type)) : [];
+  const kind = knownFamily(tray.type);
+  const candidates = byId.length ? byId : exact.length ? exact : kind ? profiles.filter((p) => knownFamily(p.filamentType) === kind) : [];
   if (candidates.length === 0) return null;
   let chosen = candidates[0]!;
   let colour = nearestColour(tray.colour, chosen.colours.map((c) => c.colourId));

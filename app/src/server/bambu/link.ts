@@ -1,5 +1,6 @@
 import mqtt, { type MqttClient } from "mqtt";
 
+import { knownFamily } from "@shared/tray-match";
 import type { AmsTray, PrinterState } from "@shared/printer-state";
 
 import { bambuAlerts } from "./errors";
@@ -45,8 +46,12 @@ function coloursOf(raw: unknown): string[] | null {
   return out.length > 1 ? out : null;
 }
 
-function trayOf(raw: Json, index: number, unit: number, slot: number, extruder: number): AmsTray {
-  const type = typeof raw.tray_type === "string" && raw.tray_type ? raw.tray_type : null;
+export function trayOf(raw: Json, index: number, unit: number, slot: number, extruder: number): AmsTray {
+  const name = typeof raw.tray_sub_brands === "string" && raw.tray_sub_brands ? raw.tray_sub_brands : null;
+  const said = typeof raw.tray_type === "string" && raw.tray_type ? raw.tray_type : null;
+  // A spool set up by hand can come with only its brand as the type ("SnapSeed") and the material in its
+  // name ("SnapSeed PLA"): then the name says what it is.
+  const type = said && !knownFamily(said) && knownFamily(name) ? knownFamily(name) : said;
   const remain = num(raw.remain);
   return {
     index,
@@ -58,7 +63,7 @@ function trayOf(raw: Json, index: number, unit: number, slot: number, extruder: 
     colours: type ? coloursOf(raw.cols) : null,
     infoIdx: typeof raw.tray_info_idx === "string" && raw.tray_info_idx ? raw.tray_info_idx : null,
     remain: remain !== null && remain >= 0 ? remain : null,
-    name: typeof raw.tray_sub_brands === "string" && raw.tray_sub_brands ? raw.tray_sub_brands : null,
+    name,
   };
 }
 
