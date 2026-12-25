@@ -66,6 +66,7 @@ export function ColourStrip({ spools, filaments, material, mode, picked, pickedC
         Loaded
       </span>
       {spools.map((spool) => {
+        if (!spool.type) return <EmptySlot key={spool.key} place={spool.place} />;
         const slot = slotOfSpool(filaments, spool);
         const on = slot > 0 && markedSlot(slot);
         const why = blocked ? blocked(spool) : !sameMaterial(spool, material) ? `Holds ${family(spool.type) ?? spool.type}. This plate is ${family(material) ?? material}.` : null;
@@ -124,5 +125,18 @@ function Chip({ hex, top, bottom, slot, on, why, title, onClick }: { hex: string
         <span className="whitespace-nowrap text-[0.66rem] text-quiet">{bottom}</span>
       </span>
     </button>
+  );
+}
+
+/** An AMS slot with nothing in it: it keeps its place so the slots read as they sit on the printer. */
+function EmptySlot({ place }: { place: string }) {
+  return (
+    <span title={`${place} is empty`} className={`relative inline-flex min-h-9 select-none items-center gap-1.5 ${SHAPE} px-1.5 py-1 opacity-60`}>
+      <span aria-hidden className="size-5 flex-none rounded-full border-[1.5px] border-dashed border-faint" />
+      <span className="flex flex-col leading-none">
+        <span className="whitespace-nowrap text-[0.72rem] font-semibold text-quiet">Empty</span>
+        <span className="whitespace-nowrap text-[0.66rem] text-faint">{place}</span>
+      </span>
+    </span>
   );
 }

@@ -90,17 +90,18 @@ export async function groupView(groupId: string, kind: ProfileKind): Promise<Pro
  * What a printer says is loaded now: a Bambu's AMS trays and spools, or a Klipper toolchanger's toolheads
  * (a Snapmaker U1's filament set on the printer). None when it is offline.
  */
-export function liveTrays(printer: Printer): Array<AmsTray & { label?: string }> {
+export function liveTrays(printer: Printer, { empty = false }: { empty?: boolean } = {}): Array<AmsTray & { label?: string }> {
   const link = getLink(printer.id);
   if (!link || link.state.connection !== "online") return [];
-  if (link.kind === "bambu") return link.state.trays.filter((t) => t.type);
+  // `empty`: an AMS's empty slots too (never an empty outside spool), so they can be shown in their places.
+  if (link.kind === "bambu") return link.state.trays.filter((t) => t.type || (empty && t.unit >= 0));
   return (link.state.toolheads ?? [])
     .filter((h) => h.filament?.type)
     .map((h) => ({ index: h.index, unit: -2, slot: h.index, extruder: h.index, type: h.filament!.type, colour: h.filament!.colour, infoIdx: null, label: `Toolhead ${h.index + 1}` }) as unknown as AmsTray & { label?: string });
 }
 
-export async function trayViewsFor(printer: Printer, filaments?: ProfileRow[]): Promise<TrayView[]> {
-  const trays = liveTrays(printer);
+export async function trayViewsFor(printer: Printer, filaments?: ProfileRow[], options: { empty?: boolean } = {}): Promise<TrayView[]> {
+  const trays = liveTrays(printer, options);
   if (trays.length === 0) return [];
   const profiles = filaments ?? (await profilesOf(printer.filamentGroup, "filament"));
   const picks = await db.select().from(printerTrayPicks).where(eq(printerTrayPicks.printerId, printer.id));

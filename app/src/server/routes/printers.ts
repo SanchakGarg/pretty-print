@@ -644,7 +644,8 @@ async function withTrays(cached: PrintOptions): Promise<PrintOptions> {
     cached.map(async (entry) => {
       const printer = rows.find((r) => r.id === entry.id);
       if (!printer || !entry.reportsFilament) return entry;
-      const trays = await trayViewsFor(printer);
+      // Empty AMS slots too: the builder shows them, empty, in their places.
+      const trays = await trayViewsFor(printer, undefined, { empty: true });
       return {
         ...entry,
         trays: trays.map((t) => ({ tray: t.tray, label: t.label, type: t.type, profileName: t.match?.profileName ?? null, colourId: t.match?.colourId ?? null, colourHex: t.colourHex, extruder: t.extruder })),

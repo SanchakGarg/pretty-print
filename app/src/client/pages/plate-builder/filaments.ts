@@ -38,9 +38,12 @@ export type Spool = {
   colourId: string | null;
 };
 
-/** Every loaded spool or toolhead a printer reports, in its own order. Empty while it is offline. */
-export function spoolsOf(printer: Pick<Printer, "trays">): Spool[] {
-  const trays = (printer.trays ?? []).filter((t) => t.type);
+/**
+ * Every loaded spool or toolhead a printer reports, in its own order. Empty while it is offline. `empty`:
+ * its empty AMS slots too, in their places (for showing; nothing can print from them).
+ */
+export function spoolsOf(printer: Pick<Printer, "trays">, { empty = false }: { empty?: boolean } = {}): Spool[] {
+  const trays = (printer.trays ?? []).filter((t) => t.type || (empty && !/^(toolhead|spool)/i.test(t.label)));
   const outside = trays.filter((t) => /^spool$/i.test(t.label)).length;
   return trays.map((t) => {
     const head = /^toolhead\s+(\d+)/i.exec(t.label);

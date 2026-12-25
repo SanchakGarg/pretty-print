@@ -1070,8 +1070,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     blocked: spoolBlocked,
   };
   // The panel lists AMS spools only: a toolhead printer's filaments are already on its toolheads there.
-  const amsSpools = spoolsHere(tab).filter((s) => s.tray !== null);
-  const amsStrip = amsSpools.length > 0 && <ColourStrip place="panel" spools={amsSpools} {...stripProps} />;
+  // Empty AMS slots keep their place, shown empty.
+  const amsSpools = spoolsOf(freshOptions?.find((p) => p.code === printer.code) ?? printer, { empty: true }).filter((s) => s.tray !== null);
+  const amsStrip = amsSpools.some((s) => s.type) && <ColourStrip place="panel" spools={amsSpools} {...stripProps} />;
   // While painting colour, every loaded colour (toolheads too) is the brush's palette.
   const strip = (spoolsHere(tab).length > 0 || (colourHere && (filaments[tab]?.length ?? 0) > 1)) && (
     <ColourStrip

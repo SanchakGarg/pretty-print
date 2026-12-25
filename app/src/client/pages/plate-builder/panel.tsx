@@ -102,7 +102,7 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
   const mustPick = mustPickFilament(printer);
   const chosenProfile = profiles.find((p) => p.name === choices.filamentPreset);
   // The colour settings follow the filament it really prints with: the spool loaded on the printer, unless picked by hand.
-  const trays = printer.trays ?? [];
+  const trays = (printer.trays ?? []).filter((t) => t.type);
   // On a printer with several nozzles or toolheads, the spool on the one picked.
   const spool = chosenProfile ? followedSpool(trays, choices.extruder, chosenProfile.name, colourId) : null;
   const spoolChoice = choices.spoolColourId ?? null;
