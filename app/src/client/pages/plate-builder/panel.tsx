@@ -7,13 +7,15 @@ import { NumberField, TextArea } from "@client/ui/fields";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { Select } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
-import type { PrintOptions, PrinterView } from "@shared/api";
+import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
 import { colourOf } from "@shared/filaments";
 import { NO_COLOUR_SETTINGS, colourLabel, followedSpool, hexOfColourId, profileColourFor, settingsColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
 import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, type PrintSettings } from "@shared/print-settings";
 
 import { NozzleHeads, headsOf } from "../plate/nozzle-heads";
+import { ColourSettings, SeamSettings } from "./colour-settings";
+import type { TowerBox } from "./prime-tower";
 import { pickable } from "./pickable";
 import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices } from "./choices";
 
@@ -47,6 +49,10 @@ type Props = {
   onChoose: (next: Choices) => void;
   /** The AMS spools loaded on the printer, shown under the nozzles. */
   loaded?: ReactNode;
+  /** The plate's colour slots, slot 1 first, when it prints in more than one: its several-colour settings show. */
+  colourSlots?: readonly PlateFilament[];
+  /** Where the prime tower stands (several colours, tower on). */
+  tower?: TowerBox | null;
 };
 
 /** The marker colour of each section's title: a dot and the word, so colour is never the only cue. */
@@ -57,6 +63,8 @@ const SECTION_TONE = {
   supports: { dot: "bg-back", text: "text-back-deep" },
   adhesion: { dot: "bg-done", text: "text-done-deep" },
   note: { dot: "bg-wait", text: "text-wait-deep" },
+  seams: { dot: "bg-part", text: "text-part-deep" },
+  colours: { dot: "bg-flame", text: "text-flame-deep" },
 } as const;
 
 function Section({ tone, title, children }: { tone: keyof typeof SECTION_TONE; title: string; children: ReactNode }) {
@@ -76,7 +84,7 @@ function Section({ tone, title, children }: { tone: keyof typeof SECTION_TONE; t
 const AUTO = "auto";
 
 /** How one plate prints, in sections: everything is in view, nothing folded away. */
-export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded }: Props) {
+export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded, colourSlots, tower = null }: Props) {
   const toast = useToast();
   const printer = options.find((p) => p.code === asGiven.printerCode) ?? options[0]!;
   // A value no select offers (another printer's profile, an old plate's) shows as the nearest one it does, never blank.
@@ -267,6 +275,16 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
         </div>
         <Switch label="Supports only from the bed up" on={s.supportBuildPlateOnly} onChange={(supportBuildPlateOnly) => setting({ supportBuildPlateOnly })} />
       </Section>
+
+      <Section tone="seams" title="Seams">
+        <SeamSettings s={s} setting={setting} />
+      </Section>
+
+      {colourSlots && colourSlots.length > 1 && (
+        <Section tone="colours" title="Several colours">
+          <ColourSettings s={s} setting={setting} slots={colourSlots} tower={tower} />
+        </Section>
+      )}
 
       <Section tone="adhesion" title="Sticking to the bed">
         <Select label="Bed sheet" value={choices.bedType} onChange={(bedType) => set({ bedType })} options={BED_TYPES.map((b) => ({ value: b, label: b }))} />

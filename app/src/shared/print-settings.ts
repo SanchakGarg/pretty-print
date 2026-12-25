@@ -35,6 +35,23 @@ export const BRIM_MODES = [
   { value: "brim_ears", label: "Ears" },
 ] as const;
 
+export const SCARF_MODES = [
+  { value: "none", label: "Off", hint: "A plain seam where each wall starts." },
+  { value: "external", label: "Outer walls", hint: "The outer wall's seam ramps in, so it hardly shows." },
+  { value: "all", label: "All walls", hint: "Every wall's seam ramps in." },
+] as const;
+
+/** What each part of a print can be printed in, on a plate of several colours: its key in the slicer. */
+export const FEATURE_FILAMENTS = [
+  { key: "walls", slicer: "wall_filament", label: "Walls" },
+  { key: "infill", slicer: "sparse_infill_filament", label: "Infill" },
+  { key: "solidInfill", slicer: "solid_infill_filament", label: "Solid infill" },
+  { key: "support", slicer: "support_filament", label: "Supports" },
+  { key: "supportInterface", slicer: "support_interface_filament", label: "Support tops" },
+  { key: "primeTower", slicer: "wipe_tower_filament", label: "Prime tower" },
+] as const;
+export type FeatureFilament = (typeof FEATURE_FILAMENTS)[number]["key"];
+
 export const BED_TYPES = ["Textured PEI Plate", "Cool Plate", "Engineering Plate", "High Temp Plate"] as const;
 
 export type BedType = (typeof BED_TYPES)[number];
@@ -58,6 +75,35 @@ export const PrintSettingsSchema = z.object({
   brim: z.enum(values(BRIM_MODES)),
   brimWidth: z.number().min(0).max(30),
   raftLayers: z.number().int().min(0).max(10),
+  /*
+   * Seams and several colours. Missing (plates from before them): the process preset's own value.
+   */
+  /** Scarf seam: where the seam ramps in instead of starting in one spot. */
+  scarf: z.enum(values(SCARF_MODES)).optional(),
+  /** Only where the seam would show (on smooth, steep walls), not in corners. */
+  scarfConditional: z.boolean().optional(),
+  /** Conditional: corners sharper than this angle hide the seam, so they get no scarf. */
+  scarfAngle: z.number().int().min(0).max(180).optional(),
+  /** How long the ramp is, mm. */
+  scarfLength: z.number().min(0).max(100).optional(),
+  /** How many steps the ramp climbs in. */
+  scarfSteps: z.number().int().min(1).max(100).optional(),
+  scarfInnerWalls: z.boolean().optional(),
+  /** Several colours: a tower beside the print that cleans the nozzle at each change. */
+  primeTower: z.boolean().optional(),
+  primeTowerWidth: z.number().min(5).max(100).optional(),
+  /** -1: the slicer picks. */
+  primeTowerBrim: z.number().min(-1).max(20).optional(),
+  /** The tower's front-left corner on the bed, mm. Missing: the slicer's spot. */
+  primeTowerX: z.number().min(-50).max(1000).optional(),
+  primeTowerY: z.number().min(-50).max(1000).optional(),
+  /** Where two filaments meet inside a part, beams of each reach into the other so they hold together. */
+  interlocking: z.boolean().optional(),
+  interlockingWidth: z.number().min(0.1).max(5).optional(),
+  interlockingDepth: z.number().int().min(1).max(20).optional(),
+  interlockingLayers: z.number().int().min(1).max(20).optional(),
+  /** The plate's colour slot (from 1) each part of the print is printed in; 0 or missing: each object's own. */
+  featureFilaments: z.partialRecord(z.enum(FEATURE_FILAMENTS.map((f) => f.key) as [FeatureFilament, ...FeatureFilament[]]), z.number().int().min(0).max(16)).optional(),
 });
 
 export type PrintSettings = z.infer<typeof PrintSettingsSchema>;
@@ -98,8 +144,39 @@ export function toBambuOverrides(s: PrintSettings): Record<string, string> {
     brim_type: s.brim,
     brim_width: String(s.brimWidth),
     raft_layers: String(s.raftLayers),
+    ...extraOverrides(s),
   };
 }
+
+/** The seam and several-colour settings a plate sets; what it leaves out stays the preset's. */
+function extraOverrides(s: PrintSettings): Record<string, string> {
+  const out: Record<string, string> = {};
+  const put = (key: string, value: string | number | boolean | undefined) => {
+    if (value !== undefined) out[key] = typeof value === "boolean" ? (value ? "1" : "0") : String(value);
+  };
+  put("seam_slope_type", s.scarf);
+  put("seam_slope_conditional", s.scarfConditional);
+  put("scarf_angle_threshold", s.scarfAngle);
+  put("seam_slope_min_length", s.scarfLength);
+  put("seam_slope_steps", s.scarfSteps);
+  put("seam_slope_inner_walls", s.scarfInnerWalls);
+  put("enable_prime_tower", s.primeTower);
+  put("prime_tower_width", s.primeTowerWidth);
+  put("prime_tower_brim_width", s.primeTowerBrim);
+  put("wipe_tower_x", s.primeTowerX === undefined ? undefined : round(s.primeTowerX));
+  put("wipe_tower_y", s.primeTowerY === undefined ? undefined : round(s.primeTowerY));
+  put("interlocking_beam", s.interlocking);
+  put("interlocking_beam_width", s.interlockingWidth);
+  put("interlocking_depth", s.interlockingDepth);
+  put("interlocking_beam_layer_count", s.interlockingLayers);
+  for (const f of FEATURE_FILAMENTS) put(f.slicer, s.featureFilaments?.[f.key]);
+  return out;
+}
+
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/** The process keys a plate's feature filaments go in: the slicer renumbers them with the colour slots. */
+export const FEATURE_FILAMENT_KEYS: readonly string[] = FEATURE_FILAMENTS.map((f) => f.slicer);
 
 const first = (v: unknown) => (Array.isArray(v) ? v[0] : v);
 const toNumber = (v: unknown) => {
@@ -159,8 +236,48 @@ export function settingsFromPreset(raw: Record<string, unknown>, base: PrintSett
   const width = toNumber(raw.brim_width);
   if (width !== null) out.brimWidth = Math.min(30, Math.max(0, width));
   out.raftLayers = toInt(raw.raft_layers, 0, 10) ?? out.raftLayers;
+  // Seams and several colours: only what the preset says, so a plate starts from its process.
+  const flag = (v: unknown) => {
+    const t = String(first(v) ?? "");
+    return t === "1" || t === "true" ? true : t === "0" || t === "false" ? false : undefined;
+  };
+  const scarf = String(first(raw.seam_slope_type) ?? "");
+  if (SCARF_MODES.some((m) => m.value === scarf)) out.scarf = scarf as PrintSettings["scarf"];
+  out.scarfConditional = flag(raw.seam_slope_conditional) ?? out.scarfConditional;
+  out.scarfAngle = toInt(raw.scarf_angle_threshold, 0, 180) ?? out.scarfAngle;
+  const length = toNumber(raw.seam_slope_min_length);
+  if (length !== null) out.scarfLength = Math.min(100, Math.max(0, length));
+  out.scarfSteps = toInt(raw.seam_slope_steps, 1, 100) ?? out.scarfSteps;
+  out.scarfInnerWalls = flag(raw.seam_slope_inner_walls) ?? out.scarfInnerWalls;
+  out.primeTower = flag(raw.enable_prime_tower) ?? out.primeTower;
+  const tower = toNumber(raw.prime_tower_width);
+  if (tower !== null && tower >= 5) out.primeTowerWidth = Math.min(100, tower);
+  const towerBrim = toNumber(raw.prime_tower_brim_width);
+  if (towerBrim !== null) out.primeTowerBrim = Math.min(20, Math.max(-1, towerBrim));
+  out.interlocking = flag(raw.interlocking_beam) ?? out.interlocking;
+  const beam = toNumber(raw.interlocking_beam_width);
+  if (beam !== null && beam >= 0.1) out.interlockingWidth = Math.min(5, beam);
+  out.interlockingDepth = toInt(raw.interlocking_depth, 1, 20) ?? out.interlockingDepth;
+  out.interlockingLayers = toInt(raw.interlocking_beam_layer_count, 1, 20) ?? out.interlockingLayers;
   return out;
 }
+
+/** The slicers' own values where a process preset does not say (Bambu Studio 2 and Orca agree). */
+export const SEAM_AND_COLOUR_DEFAULTS = {
+  scarf: "none",
+  scarfConditional: false,
+  scarfAngle: 155,
+  scarfLength: 10,
+  scarfSteps: 10,
+  scarfInnerWalls: false,
+  primeTower: true,
+  primeTowerWidth: 35,
+  primeTowerBrim: -1,
+  interlocking: false,
+  interlockingWidth: 0.8,
+  interlockingDepth: 2,
+  interlockingLayers: 2,
+} as const satisfies Partial<PrintSettings>;
 
 /** One line for lists: "2 walls · 15% grid · tree supports · auto brim". */
 export function describeSettings(s: PrintSettings) {

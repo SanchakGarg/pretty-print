@@ -251,6 +251,9 @@ const OUTPUT_RE = /^plates\/[\w.-]+\.3mf$/;
  * Writes the sliced 3MF (G-code inside, what the printer is sent) to
  * `output` under the data dir and reports what the slicer predicted.
  */
+/** Process keys holding a filament slot for one part of the print (walls, infill, supports, the prime tower). */
+const FEATURE_FILAMENT_KEYS = ["wall_filament", "sparse_infill_filament", "solid_infill_filament", "support_filament", "support_interface_filament", "wipe_tower_filament"];
+
 async function slicePlate(body, job) {
   const objects = Array.isArray(body.objects) ? body.objects : [];
   if (objects.length === 0) throw Object.assign(new Error("Nothing to slice"), { status: 400 });
@@ -286,6 +289,14 @@ async function slicePlate(body, job) {
     const slots = perObject.map((p) => p.filament);
     const usedSlots = new Set(perObject.flatMap((p) => [p.filament, ...Object.keys(chosen ? {} : (p.paint?.colour?.slots ?? {})).map(Number)]));
     const overrides = { ...(body.overrides && typeof body.overrides === "object" ? body.overrides : {}), ...plan.overrides };
+    // What each part of the print is printed in names a requested slot: it moves with the slots (0 is each object's own).
+    for (const key of FEATURE_FILAMENT_KEYS) {
+      if (!(key in overrides)) continue;
+      const n = Number(overrides[key]);
+      overrides[key] = Number.isInteger(n) && n >= 1 && n <= asked.length && !chosen ? String(plan.slotOf(n)) : "0";
+    }
+    // The prime tower's spot is one per plate in the slicers' own files.
+    for (const key of ["wipe_tower_x", "wipe_tower_y"]) if (key in overrides && !Array.isArray(overrides[key])) overrides[key] = [String(overrides[key])];
 
     const plateObjects = objects.flatMap((o, i) => {
       const input = dataPath(o.file);

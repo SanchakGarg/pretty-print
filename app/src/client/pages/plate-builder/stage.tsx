@@ -22,6 +22,8 @@ import { ScaleHandles } from "./handles";
 import { Rings } from "./rings";
 import { Thing, type Hit } from "./thing";
 import { isPaintTool, type Tool } from "./tools";
+import type { TowerBox } from "./prime-tower";
+import { PrimeTower } from "./tower";
 
 /** Brush radius, mm. */
 const SIZE = { min: 0.5, max: 20, step: 0.5, start: 4 };
@@ -45,6 +47,13 @@ const PAINT_TOOLS: { shape: PaintShape; label: string; icon: "paint-circle" | "p
 
 type Props = {
   bed: PrinterBed;
+  /** A plate of several colours: its prime tower, to drag where it should print. */
+  tower?: {
+    box: TowerBox;
+    clash: boolean;
+    onDrag: (at: { x: number; y: number }) => { x: number; y: number };
+    onMove: (at: { x: number; y: number }) => void;
+  } | null;
   placed: Placed[];
   trouble: Map<string, Trouble>;
   /** What to do about it. */
@@ -82,7 +91,7 @@ export function hotZonesOf(reach: readonly number[] | null, bed: Pick<PrinterBed
 }
 
 /** The bed with everything on it. Hold an object and drag it; click one for more. */
-export function Stage({ bed, placed, trouble, advice, colour, slotColours = [], brush: colourBrush, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onScale, onPaint, onColour, menuFor }: Props) {
+export function Stage({ bed, placed, trouble, advice, colour, slotColours = [], brush: colourBrush, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onScale, onPaint, onColour, menuFor, tower }: Props) {
   // The tools work on one object at a time: the only one picked.
   const chosen = selected.size === 1 ? (placed.find((p) => selected.has(p.copy.id)) ?? null) : null;
   // Painting supports or colour: only that object, on its own, with nothing else to touch.
@@ -272,6 +281,7 @@ export function Stage({ bed, placed, trouble, advice, colour, slotColours = [], 
             onColour={(paint) => onColour?.(partId, paint)}
           />
         ))}
+        {tower && !painting && <PrimeTower {...tower} />}
         {chosen && tool === "scale" && (
           <ScaleHandles key={chosen.copy.id} placed={chosen} pivot={pivot} even={even} onLive={setLiveScale} onScaled={(scale) => onScale(chosen.copy.id, scale)} />
         )}

@@ -239,13 +239,20 @@ function renumber(colour: ColourPaint, to: ReadonlyMap<number, number>): ColourP
  * colour renumbered to match. Without colour (a one-nozzle printer), the plate's first filament alone, and no
  * colour paint.
  */
-export function packFilaments(filaments: readonly PlateFilament[], paints: Readonly<Record<string, PartPaint>>, colour: boolean): { filaments: PlateFilament[]; paints: Record<string, PartPaint> } {
+export function packFilaments(
+  filaments: readonly PlateFilament[],
+  paints: Readonly<Record<string, PartPaint>>,
+  colour: boolean,
+  /** Slots used other than by parts (walls or supports printed in one): kept too. */
+  alsoUsed: readonly number[] = [],
+): { filaments: PlateFilament[]; paints: Record<string, PartPaint>; slotMap: ReadonlyMap<number, number> } {
   const plain = (p: PartPaint): PartPaint => ({ enforce: p.enforce, block: p.block });
-  if (!colour || filaments.length === 0) return { filaments: filaments.slice(0, 1), paints: Object.fromEntries(Object.entries(paints).map(([id, p]) => [id, plain(p)])) };
-  const used = plateSlotsUsed(Object.values(paints)).filter((s) => s >= 1 && s <= filaments.length);
+  if (!colour || filaments.length === 0) return { filaments: filaments.slice(0, 1), paints: Object.fromEntries(Object.entries(paints).map(([id, p]) => [id, plain(p)])), slotMap: new Map([[1, 1]]) };
+  const used = [...new Set([...plateSlotsUsed(Object.values(paints)), ...alsoUsed])].sort((a, b) => a - b).filter((s) => s >= 1 && s <= filaments.length);
   const kept = used.length ? used : [1];
   const to = new Map(kept.map((slot, i) => [slot, i + 1]));
   return {
+    slotMap: to,
     filaments: kept.map((slot) => filaments[slot - 1]!),
     paints: Object.fromEntries(Object.entries(paints).map(([id, p]) => [id, { ...plain(p), colour: renumber(p.colour ?? { base: 1, slots: {} }, to) }])),
   };

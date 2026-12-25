@@ -46,6 +46,8 @@ import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
 import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
 import { DEFAULT_PLATE_NAME, PLATE_NAME_MAX, tidyPlateName } from "@shared/plate-name";
+import { plateSlotsUsed } from "@shared/plate-filaments";
+import type { PrintSettings } from "@shared/print-settings";
 import { EMPTY_PAINT, type SupportPaint } from "@shared/geometry/paint";
 import { matrixOf } from "@shared/geometry/placement";
 import { plateReach } from "@shared/geometry/reach";
@@ -53,6 +55,7 @@ import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
 import { ColourStrip } from "./colour-strip";
+import { keepTowerOnBed, towerBox, towerHits } from "./prime-tower";
 import { canPaintColour, fromSpool, lookOf, materialOfSpool, nearestSpool, packFilaments, rebind, sameMaterial, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
@@ -823,7 +826,24 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const c = choices[key]!;
     const list = filaments[key]?.length ? filaments[key]! : [startOneFilament(printerOf(key), t.material, t.colourName, t.colourHex, c.filamentPreset)];
     const synced = list.map((f, i) => (i === 0 ? { ...f, profile: c.filamentPreset || f.profile, spoolColourId: c.spoolColourId ?? null } : f));
-    return packFilaments(synced, layouts[key]!.paint, paintsColour(key));
+    return packFilaments(synced, layouts[key]!.paint, paintsColour(key), featureSlots(c.settings));
+  };
+  /** The slots walls, infill, supports or the tower are printed in, when not each object's own. */
+  const featureSlots = (settings: PrintSettings) => Object.values(settings.featureFilaments ?? {}).filter((n): n is number => typeof n === "number" && n > 0);
+  /** How many colours a tab's plate prints in: what its parts use, and what its walls, supports or tower use. */
+  const coloursOf = (key: string) =>
+    paintsColour(key) ? new Set([...plateSlotsUsed(Object.values(layouts[key]!.paint)), ...featureSlots(choices[key]!.settings)].filter((n) => n <= (filaments[key]?.length ?? 1))).size : 1;
+  /** The prime tower of a tab's plate, when it prints in several colours. */
+  const towerOf = (key: string) => towerBox(choices[key]!.settings, bedOf(key), coloursOf(key), choices[key]!.processPreset);
+  /**
+   * The settings as saved: each part's slot renumbered as the colours were packed (a slot no longer there is
+   * each object's own again), and the prime tower's spot as the bed shows it.
+   */
+  const savedSettings = (key: string, slotMap: ReadonlyMap<number, number>): PrintSettings => {
+    const settings = choices[key]!.settings;
+    const box = towerOf(key);
+    const features = settings.featureFilaments && Object.fromEntries(Object.entries(settings.featureFilaments).map(([k, n]) => [k, n ? (slotMap.get(n) ?? 0) : 0]));
+    return { ...settings, ...(features ? { featureFilaments: features } : {}), ...(box ? { primeTowerX: box.x, primeTowerY: box.y } : {}) };
   };
 
   const inputOf = (key: string): NewPlateInput => {
@@ -844,7 +864,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       colourName: first.colourName,
       filaments: packed.filaments,
       bedType: c.bedType,
-      settings: c.settings,
+      settings: savedSettings(key, packed.slotMap),
       notes: c.notes,
       // The job's own copies first, then the extra ones (numbered past the quantity), and how many are extra.
       parts: Object.keys(l.paint).map((partId) => {
@@ -1072,6 +1092,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   // The panel lists AMS spools only: a toolhead printer's filaments are already on its toolheads there.
   // Empty AMS slots keep their place, shown empty.
   const amsSpools = spoolsOf(freshOptions?.find((p) => p.code === printer.code) ?? printer, { empty: true }).filter((s) => s.tray !== null);
+  // The prime tower: a plate in several colours has one, standing on the bed beside its objects.
+  const towerHere = towerOf(tab);
   const amsStrip = amsSpools.some((s) => s.type) && <ColourStrip place="panel" spools={amsSpools} {...stripProps} />;
   // While painting colour, every loaded colour (toolheads too) is the brush's palette.
   const strip = (spoolsHere(tab).length > 0 || (colourHere && (filaments[tab]?.length ?? 0) > 1)) && (
@@ -1359,6 +1381,17 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
                   if (paint.enforce.length && c.settings.support === "off") setChoices((all) => ({ ...all, [tab]: { ...c, settings: { ...c.settings, support: "painted" } } }));
                 }}
                 menuFor={menuFor}
+                tower={
+                  towerHere && {
+                    box: towerHere,
+                    clash: towerHits(towerHere, placed.map((p) => p.transform.world)),
+                    onDrag: (at) => keepTowerOnBed(at, bed, towerHere),
+                    onMove: (at) => {
+                      const c = choices[tab]!;
+                      setChoices((all) => ({ ...all, [tab]: { ...c, settings: { ...c.settings, primeTowerX: at.x, primeTowerY: at.y } } }));
+                    },
+                  }
+                }
               />
             )}
           </div>
@@ -1421,6 +1454,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               choices={choices[tab]!}
               onChoose={choose}
               loaded={amsStrip || undefined}
+              colourSlots={coloursOf(tab) > 1 ? filaments[tab] : undefined}
+              tower={towerHere}
             />
           </Card>
         </div>
