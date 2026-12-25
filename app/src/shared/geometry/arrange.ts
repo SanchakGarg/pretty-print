@@ -91,15 +91,27 @@ function firstFit(models: ArrangeInput[], bed: Pick<PrinterBed, "width" | "depth
   const clear = (x0: number, y0: number, x1: number, y1: number) =>
     taken.every((r) => x1 + gap <= r[0] || x0 - gap >= r[2] || y1 + gap <= r[1] || y0 - gap >= r[3]);
 
+  /** Where to try a corner along one axis: the grid, and right up against each neighbour (plus the gap), so small gaps stay small. */
+  const spots = (size: number, room: number, lo: 0 | 1, hi: 2 | 3) => {
+    const out = new Set<number>();
+    for (let v = 0; v + size <= room; v += STEP) out.add(v);
+    for (const r of taken) {
+      out.add(r[hi] + gap);
+      out.add(r[lo] - gap - size);
+    }
+    out.add(room - size);
+    return [...out].filter((v) => v >= 0 && v + size <= room + 1e-6).sort((a, b) => a - b);
+  };
+
   for (const model of order) {
     const [w, d] = model.size;
     let spot: Vec2 | null = null;
-    for (let y = 0; !spot && y + d <= bed.depth; y += STEP) {
-      for (let x = 0; x + w <= bed.width; x += STEP) {
-        if (clear(x, y, x + w, y + d)) {
-          spot = [x, y];
-          break;
-        }
+    const xs = spots(w, bed.width, 0, 2);
+    for (const y of spots(d, bed.depth, 1, 3)) {
+      const x = xs.find((x) => clear(x, y, x + w, y + d));
+      if (x !== undefined) {
+        spot = [x, y];
+        break;
       }
     }
     if (!spot) {

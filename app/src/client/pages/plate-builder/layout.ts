@@ -251,10 +251,14 @@ function spotBeside(source: Copy, layout: Layout, models: Models, bed: PrinterBe
  * could not fit (`left`) wait in a row beside the bed, turned as it said.
  * Copies it did not mention stay put.
  */
-export function arranged(layout: Layout, placements: Readonly<Record<string, number[]>>, left: readonly string[], models: Models, bed: PrinterBed): Layout {
-  const out = new Set(left);
+export function arranged(layout: Layout, placements: Readonly<Record<string, number[]>>, left: readonly string[], models: Models, bed: PrinterBed, gap = GAP): Layout {
+  // The slicer's arranger gives up early (it packs each object a little bigger, and keeps its own margins):
+  // whatever it left over gets a second try here, in the space between what it placed.
+  const spots = left.length ? fillGaps(layout, placements, left, models, bed, gap) : {};
+  const out = new Set(left.filter((id) => !spots[id]));
   let parkY = 0;
   const copies = layout.copies.map((c) => {
+    if (spots[c.id]) return { ...c, at: spots[c.id]! };
     const model = models[c.partId];
     const matrix = placements[c.id];
     if (!model || (!matrix && !out.has(c.id))) return c;
@@ -266,6 +270,27 @@ export function arranged(layout: Layout, placements: Readonly<Record<string, num
     return { ...placed, at };
   });
   return { ...layout, copies };
+}
+
+/** Spots on the bed for the copies the slicer left over, round where it put the rest and clear of the no-go zones. */
+function fillGaps(layout: Layout, placements: Readonly<Record<string, number[]>>, left: readonly string[], models: Models, bed: PrinterBed, gap: number): Record<string, Vec2> {
+  const out = new Set(left);
+  const taken: PlateRect[] = [...bed.excludeAreas];
+  const loose: { id: string; size: Vec2 }[] = [];
+  for (const c of layout.copies) {
+    const model = models[c.partId];
+    if (!model) continue;
+    const matrix = placements[c.id];
+    const now = matrix ? { ...c, ...fromMatrix(model, matrix) } : c;
+    if (out.has(c.id)) {
+      const [w, d] = footprint(now, models);
+      loose.push({ id: c.id, size: [w, d] });
+    } else if (now.at) taken.push(rectOf(now, models));
+  }
+  if (!loose.length) return {};
+  const result = autoArrange(loose, bed, gap, taken);
+  const fitted = new Set(result.overflow);
+  return Object.fromEntries(Object.entries(result.positions).filter(([id]) => !fitted.has(id)).map(([id, [x, y]]) => [id, [round(x), round(y)] as Vec2]));
 }
 
 export function placeAll(layout: Layout, models: Models): Placed[] {
@@ -292,6 +317,9 @@ export type Trouble = "off" | "tall" | "bump";
 /** What each trouble is called next to a copy: never colour alone. */
 export const TROUBLE_WORD: Record<Trouble, string> = { off: "Doesn't fit", tall: "Too tall", bump: "Touching" };
 
+/** The copies not wholly on the bed (or in a no-go zone): saving and slicing leave them out. */
+export const offBed = (trouble: Map<string, Trouble>) => new Set([...trouble].filter(([, t]) => t === "off").map(([id]) => id));
+
 /** What is wrong, per copy. Empty when the plate can be printed. */
 export function troubles(placed: Placed[], bed: PrinterBed): Map<string, Trouble> {
   const out = new Map<string, Trouble>();
@@ -314,8 +342,7 @@ export const misfits = (trouble: Map<string, Trouble>) => [...trouble].filter(([
 /** Why it cannot be sliced yet, in words, or null when it can. */
 export function whyNot(trouble: Map<string, Trouble>, printer: string): string | null {
   const count = (kind: Trouble) => [...trouble.values()].filter((t) => t === kind).length;
-  const off = count("off");
-  if (off) return off === 1 ? "One object does not fit on the bed. Move it, or remove it." : `${off} objects do not fit on the bed. Move them, or remove them.`;
+  // Objects off the bed do not stop it: they are left out of what is saved and sliced (see offBed).
   if (count("tall")) return `Something is too tall for the ${printer}. Lay it flat or use the other printer.`;
   if (count("bump")) return "Some objects are touching. Drag them apart, or auto-arrange.";
   return null;

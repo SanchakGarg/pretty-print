@@ -381,13 +381,15 @@ const CLI_GAP = 2;
 /**
  * The least room between objects their supports and brim need, in mm. Tree supports grow outwards and,
  * too close, clash with the next object's (Orca turns the slice away as a G-code conflict: 8 mm failed
- * with a 5 mm brim, 10 worked), so they get 12; normal supports 6; a brim its width on each side.
+ * with a 5 mm brim, 10 worked), so they get 12; a brim someone turned on, its width on each side.
+ * Normal supports stay under their object, and an auto brim is usually none at all (the slicer merges
+ * brims that meet), so neither asks for more than the spacing chosen.
  */
 function roomNeeded(o) {
   const support = o.enable_support === "1" || o.enable_support === "true";
   const tree = support && /tree/i.test(String(o.support_type ?? ""));
-  const brim = o.brim_type && o.brim_type !== "no_brim" ? 2 * (Number(o.brim_width) || 0) : 0;
-  return Math.min(40, Math.max(tree ? 12 : support ? 6 : 0, brim));
+  const brim = o.brim_type && o.brim_type !== "no_brim" && o.brim_type !== "auto_brim" ? 2 * (Number(o.brim_width) || 0) : 0;
+  return Math.min(40, Math.max(tree ? 12 : 0, brim));
 }
 
 /**
@@ -395,7 +397,7 @@ function roomNeeded(o) {
  * X and Y each by enough to add the gap, Z left alone. The arranger packs these; the real one takes the same move.
  */
 function padded(mesh, m, gap) {
-  if (gap <= 0) return m;
+  if (gap === 0) return m;
   const min = [Infinity, Infinity];
   const max = [-Infinity, -Infinity];
   const v = mesh.vertices;
@@ -407,7 +409,8 @@ function padded(mesh, m, gap) {
     if (x > max[0]) max[0] = x;
     if (y > max[1]) max[1] = y;
   }
-  const scale = [0, 1].map((a) => { const size = max[a] - min[a]; return size > 0.01 ? (size + gap) / size : 1; });
+  // A negative gap shrinks it, for objects closer than the arranger's own spacing (never below a fifth of its size).
+  const scale = [0, 1].map((a) => { const size = max[a] - min[a]; return size > 0.01 ? Math.max(0.2, (size + gap) / size) : 1; });
   const mid = [0, 1].map((a) => (min[a] + max[a]) / 2);
   const out = m.slice();
   // World X and Y rows of every column, scaled about the middle (the last column carries the position).
@@ -457,7 +460,9 @@ async function arrangePlate(body) {
   // leave about 2 mm of their own; the rest is padding.
   const asked = Number.isFinite(body.spacing) ? Math.max(0, Math.min(50, body.spacing)) : ARRANGE_GAP + CLI_GAP;
   const spacing = Math.max(asked, roomNeeded(overrides));
-  const gap = Math.max(0, spacing - CLI_GAP);
+  // Closer than the CLI's own spacing: each object goes in smaller. A point moves at most gap/2 on each axis,
+  // so two corners facing on a diagonal close by up to gap·√2: shrink by that much less, never into each other.
+  const gap = spacing >= CLI_GAP ? spacing - CLI_GAP : (spacing - CLI_GAP) / Math.SQRT2;
   const work = path.join(WORK_DIR, `arrange-${crypto.randomUUID()}`);
   fs.mkdirSync(work, { recursive: true });
   try {

@@ -1,4 +1,4 @@
-import { useId, type ComponentProps, type ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import { PixelIcon } from "./pixel/icons";
 
@@ -75,7 +75,7 @@ export function TextArea({ label, hideLabel, hint, error, optional, className, r
   );
 }
 
-/** A plain number box with − and + either side. No tiny spinner arrows. */
+/** A plain number box with − and + either side. No tiny spinner arrows. Whole numbers unless `decimals` is set. */
 export function NumberField({
   label,
   hideLabel,
@@ -85,30 +85,51 @@ export function NumberField({
   onChange,
   min = 1,
   max = 99,
+  step: by = 1,
+  decimals = 0,
   className,
   compact,
-}: Common & { value: number; onChange: (n: number) => void; min?: number; max?: number; compact?: boolean }) {
+}: Common & { value: number; onChange: (n: number) => void; min?: number; max?: number; /** What − and + move by. */ step?: number; /** Places after the point that can be typed. */ decimals?: number; compact?: boolean }) {
   const id = useId();
-  const set = (n: number) => onChange(Math.max(min, Math.min(max, Math.round(n) || min)));
-  const step = "grid h-full w-8 place-items-center rounded-[7px_3px_6px_4px/4px_6px_3px_7px] text-quiet hover:bg-flame-wash hover:text-text disabled:opacity-30";
+  const unit = 10 ** decimals;
+  const fix = (n: number) => Math.round(n * unit) / unit;
+  const set = (n: number) => onChange(Math.max(min, Math.min(max, fix(n) || min)));
+  // While typing a decimal ("0." on the way to "0.4"), the box shows what was typed, not the number yet.
+  const [draft, setDraft] = useState<string | null>(null);
+  const type = (text: string) => {
+    const clean = decimals ? text.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1") : text.replace(/\D/g, "");
+    if (!decimals) return set(Number(clean));
+    setDraft(clean);
+    const n = Number(clean);
+    if (clean !== "" && !clean.endsWith(".") && Number.isFinite(n) && n >= min && n <= max) onChange(fix(n));
+  };
+  const nudge = (n: number) => {
+    setDraft(null);
+    set(n);
+  };
+  const button = "grid h-full w-8 place-items-center rounded-[7px_3px_6px_4px/4px_6px_3px_7px] text-quiet hover:bg-flame-wash hover:text-text disabled:opacity-30";
   return (
     <Field label={label} hideLabel={hideLabel} hint={hint} error={error} htmlFor={id} className={className}>
       <div className={`${boxClass(Boolean(error))} flex ${compact ? "h-9 w-[7.5rem]" : "h-10 w-[8.5rem]"} items-stretch`}>
-        <button type="button" className={step} onClick={() => set(value - 1)} disabled={value <= min} aria-label="One fewer" tabIndex={-1}>
+        <button type="button" className={button} onClick={() => nudge(value - by)} disabled={value <= min} aria-label="One fewer" tabIndex={-1}>
           <PixelIcon name="minus" size={12} />
         </button>
         <input
           id={id}
-          inputMode="numeric"
+          inputMode={decimals ? "decimal" : "numeric"}
           className="plain-number tnum w-full min-w-0 bg-transparent text-center font-semibold outline-none"
-          value={value}
-          onChange={(e) => set(Number(e.target.value.replace(/\D/g, "")))}
+          value={draft ?? value}
+          onChange={(e) => type(e.target.value)}
+          onBlur={() => {
+            if (draft !== null) set(Number(draft));
+            setDraft(null);
+          }}
           onKeyDown={(e) => {
-            if (e.key === "ArrowUp") set(value + 1);
-            if (e.key === "ArrowDown") set(value - 1);
+            if (e.key === "ArrowUp") nudge(value + by);
+            if (e.key === "ArrowDown") nudge(value - by);
           }}
         />
-        <button type="button" className={step} onClick={() => set(value + 1)} disabled={value >= max} aria-label="One more" tabIndex={-1}>
+        <button type="button" className={button} onClick={() => nudge(value + by)} disabled={value >= max} aria-label="One more" tabIndex={-1}>
           <PixelIcon name="plus" size={12} />
         </button>
       </div>

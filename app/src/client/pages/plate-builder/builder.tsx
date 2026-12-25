@@ -60,7 +60,7 @@ import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, near
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
-import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, mapPaint, misfits, moveTo, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
+import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, mapPaint, misfits, moveTo, offBed, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
 import { ObjectList, type ObjectRow } from "./objects";
 import { Panel } from "./panel";
 import { Picker, type Offer, type Pick } from "./picker";
@@ -281,6 +281,17 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       ),
     [layouts, loaded, choices, tabs],
   );
+
+  /** What is saved and sliced: the copies wholly on the bed. The ones off it stay in the builder, beside the plate. */
+  const onBed = (key: string) => {
+    const off = offBed(checks[key]!.trouble);
+    return checks[key]!.placed.filter((p) => !off.has(p.copy.id));
+  };
+  /** The paint of each part with a copy on the bed. */
+  const paintOnBed = (key: string) => {
+    const parts = new Set(onBed(key).map((p) => p.copy.partId));
+    return Object.fromEntries(Object.entries(layouts[key]!.paint).filter(([id]) => parts.has(id)));
+  };
 
   // What each tab's plate was when last saved, to tell when it has changed since (and its slice is out of date).
   const [savedAs, setSavedAs] = useState<Record<string, { layout: (typeof layouts)[string]; choices: Choices; filaments?: PlateFilament[] }>>({});
@@ -503,7 +514,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const [spacing, setSpacing] = useState(() => {
     try {
       const n = Number(localStorage.getItem(SPACING_KEY));
-      return n >= 2 && n <= 40 ? n : SPACING;
+      return n >= 0.1 && n <= 40 ? n : SPACING;
     } catch {
       return SPACING;
     }
@@ -545,7 +556,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       };
       const result = await arrangePlate(input);
       const matrices = Object.fromEntries(result.placements.map((p) => [p.key, p.matrix]));
-      change(key, (l) => arranged(l, matrices, result.left, models, bedOf(key)));
+      change(key, (l) => arranged(l, matrices, result.left, models, bedOf(key), Math.max(spacing, result.spacing ?? 0)));
       // More room than asked: its supports or brim need it.
       const roomier = result.spacing !== undefined && result.spacing > spacing ? ` ${result.spacing} mm apart, as its supports and brim need.` : "";
       toast.note(
@@ -793,6 +804,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       const l = layouts[t.key]!;
       if (l.copies.some((c) => !models[c.partId]) || checks[t.key]!.placed.length < l.copies.length) return "Loading the models.";
     }
+    for (const t of list) if (checks[t.key]!.placed.length > 0 && onBed(t.key).length === 0) return `${on(t.key)}Nothing is on the bed. Move an object onto it, or auto-arrange.`;
     for (const t of list) if (checks[t.key]!.advice) return `${on(t.key)}${checks[t.key]!.advice}`;
     for (const t of list) {
       const p = printerOf(t.key);
@@ -846,7 +858,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const c = choices[key]!;
     const list = filaments[key]?.length ? filaments[key]! : [startOneFilament(printerOf(key), t.material, t.colourName, t.colourHex, c.filamentPreset)];
     const synced = list.map((f, i) => (i === 0 ? { ...f, profile: c.filamentPreset || f.profile, spoolColourId: c.spoolColourId ?? null } : f));
-    return packFilaments(synced, layouts[key]!.paint, paintsColour(key), featureSlots(c.settings));
+    return packFilaments(synced, paintOnBed(key), paintsColour(key), featureSlots(c.settings));
   };
   /** The slots walls, infill, supports or the tower are printed in, when not each object's own. */
   const featureSlots = (settings: PrintSettings) => Object.values(settings.featureFilaments ?? {}).filter((n): n is number => typeof n === "number" && n > 0);
@@ -870,7 +882,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const t = tabs.find((x) => x.key === key)!;
     const l = layouts[key]!;
     const c = choices[key]!;
-    const { placed: items } = checks[key]!;
+    const items = onBed(key);
     const packed = packedOf(key);
     const first = packed.filaments[0]!;
     return {
@@ -887,7 +899,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       settings: savedSettings(key, packed.slotMap),
       notes: c.notes,
       // The job's own copies first, then the extra ones (numbered past the quantity), and how many are extra.
-      parts: Object.keys(l.paint).map((partId) => {
+      parts: Object.keys(paintOnBed(key)).map((partId) => {
         const mine = items.filter((p) => p.copy.partId === partId).map((p) => ({ n: p.copy.n, matrix: matrixOf(p.transform) }));
         const { ordered, extras } = orderCopies(mine, partOf(partId)?.quantity ?? Infinity);
         return { partId, paint: packed.paints[partId] ?? l.paint[partId]!, matrices: ordered.map((c) => c.matrix), extras };
@@ -898,7 +910,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   /** The plates list shows this drawing. The plate is made either way. */
   const keepPicture = (code: string, key: string) => {
     const slots = paintsColour(key) ? slotColoursOf(key) : [];
-    const items = checks[key]!.placed.map((p) => {
+    const items = onBed(key).map((p) => {
       const colour = p.pose.paint.colour;
       return { model: p.model, colour: (colour && slots[colour.base - 1]) || colourOn(key), matrix: matrixOf(p.transform), ...(colour && slots.length ? { painted: { slots, colour } } : {}) };
     });

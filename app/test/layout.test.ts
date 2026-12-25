@@ -1,7 +1,7 @@
 import { BoxGeometry } from "three";
 import { describe, expect, it } from "vitest";
 
-import { addCopies, arranged, cloneCopies, collide, fromMatrix, keepOnBed, mapPaint, misfits, moveTo, patchPaint, placeAll, refit, removeCopies, rescale, settle as settleOn, setPaint, startLayout, takeOff, tidy, troubles, turn, whyNot, type Layout } from "@client/pages/plate-builder/layout";
+import { addCopies, arranged, cloneCopies, collide, fromMatrix, keepOnBed, mapPaint, misfits, moveTo, offBed, patchPaint, placeAll, refit, removeCopies, rescale, settle as settleOn, setPaint, startLayout, takeOff, tidy, troubles, turn, whyNot, type Layout } from "@client/pages/plate-builder/layout";
 import { boundsFrom } from "@shared/geometry/finish";
 import { matrixOf, rotatedBounds } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -56,13 +56,14 @@ describe("copies on the bed", () => {
     expect(removeCopies(two, ["nothing"])).toBe(two);
   });
 
-  it("parks what does not fit beside the bed and says so", () => {
+  it("parks what does not fit beside the bed, and still lets the rest be saved", () => {
     const models = { a: box(200, 200, 10) };
     const placed = placeAll(settle(startLayout([{ id: "a", copies: 3 }]), models), models);
     const trouble = troubles(placed, bed);
     expect([...trouble.values()]).toEqual(["off", "off"]);
-    expect(whyNot(trouble, "P2S")).toMatch(/^2 objects do not fit/);
+    expect(whyNot(trouble, "P2S")).toBeNull();
     expect(misfits(trouble)).toHaveLength(2);
+    expect([...offBed(trouble)].sort()).toEqual(["a#2", "a#3"]);
   });
 
   it("puts a plate's own objects back where the server says they were", () => {
@@ -175,9 +176,28 @@ describe("changing the plate", () => {
     const one = after.copies.find((c) => c.id === "a#1")!;
     expect(one.at).toEqual([100, 80]);
     expect(one.rotation.map((v) => Math.round(v * 1e6) / 1e6)).toEqual(spun.map((v) => Math.round(v * 1e6) / 1e6));
-    // `a#2` was left: it waits beside the bed. `b#1` was not mentioned: unchanged.
-    expect(after.copies.find((c) => c.id === "a#2")!.at![0]).toBeGreaterThan(bed.width);
+    // `a#2` was left, but there is room: it gets a spot on the bed after all, clear of the rest.
+    const two = after.copies.find((c) => c.id === "a#2")!;
+    expect(two.at![0]).toBeLessThan(bed.width);
+    expect(troubles(placeAll(after, models), bed).size).toBe(0);
+    // `b#1` was not mentioned: unchanged.
     expect(after.copies.find((c) => c.id === "b#1")).toBe(before.copies.find((c) => c.id === "b#1"));
+  });
+  it("parks what the arranger left when there really is no room", () => {
+    const models = { a: box(200, 200, 10) };
+    const before = settle(startLayout([{ id: "a", copies: 2 }]), models);
+    const first = placeAll(before, models).find((p) => p.copy.id === "a#1")!;
+    const after = arranged(before, { "a#1": matrixOf(first.transform) }, ["a#2"], models, bed);
+    expect(after.copies.find((c) => c.id === "a#2")!.at![0]).toBeGreaterThan(bed.width);
+  });
+  it("packs to the spacing asked for, however small", () => {
+    const models = { a: box(20, 20, 10) };
+    const before = moveTo(settle(startLayout([{ id: "a", copies: 3 }]), models), "a#1", [10, 10]);
+    const corner = matrixOf(placeAll(before, models).find((p) => p.copy.id === "a#1")!.transform);
+    const after = arranged(before, { "a#1": corner }, ["a#2", "a#3"], models, bed, 0.1);
+    const xs = after.copies.map((c) => c.at!).filter(([, y]) => Math.abs(y - 10) < 0.01).map(([x]) => x).sort((p, q) => p - q);
+    expect(xs.length).toBeGreaterThanOrEqual(2);
+    expect(xs[1]! - xs[0]!).toBeCloseTo(20.1, 3);
   });
   it("slides everything onto a smaller bed, moving only what then clashes", () => {
     const big = H2C_BED;
