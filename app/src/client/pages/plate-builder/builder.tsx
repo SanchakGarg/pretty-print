@@ -9,6 +9,9 @@ import {
   request,
   savePlatePicture,
   savePrinterPicture,
+  uploadFile,
+  useAddParts,
+  useCreateJob,
   useCreatePlates,
   useMe,
   usePrinters,
@@ -17,6 +20,8 @@ import {
   useSlicePlate,
   useUpdatePlate,
 } from "@client/lib/api";
+import { useHomes } from "@client/lib/home";
+import { nameFrom } from "../print/words";
 import { drawMissingPart } from "@client/lib/pictures";
 import { drawPlate, drawPrinterPicture } from "@client/three/picture";
 import { useModels } from "@client/three/use-model";
@@ -35,6 +40,7 @@ import { Tabs } from "@client/ui/tabs";
 import { useToast } from "@client/ui/toast";
 import { slicerName, type AfterSave, type ArrangeInput, type NewPlateInput, type PartView, type PlateDetail, type PrintOptions, type SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
+import { canSlice } from "@shared/roles";
 import { DEFAULT_PLATE_NAME, PLATE_NAME_MAX, tidyPlateName } from "@shared/plate-name";
 import type { SupportPaint } from "@shared/geometry/paint";
 import { matrixOf } from "@shared/geometry/placement";
@@ -42,7 +48,7 @@ import { plateReach } from "@shared/geometry/reach";
 import type { Quat, Vec2 } from "@shared/geometry/types";
 
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices } from "./choices";
-import { cloneNumber, isExtra, orderCopies } from "./copies";
+import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
 import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, misfits, moveTo, placeAll, refit, removeCopies, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Models, type StartPart } from "./layout";
@@ -95,6 +101,7 @@ type View = "edit" | "sliced";
 
 export function Builder({ start, options, live, onReload }: { start: Start; options: PrintOptions; live: Map<string, PartView>; onReload: () => void }) {
   const editing = start.plate ?? null;
+  const homes = useHomes();
   const toast = useToast();
   const client = useQueryClient();
   const create = useCreatePlates();
@@ -134,7 +141,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /* ----- each tab's printer and settings ----- */
 
-  const userId = useMe().data?.id;
+  const me = useMe().data;
+  const userId = me?.id;
   const [choices, setChoices] = useState<Record<string, Choices>>(() => {
     // A new plate starts from what this person used last; an edited one keeps its own.
     const remembered = loadRemembered(userId);
@@ -434,6 +442,33 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     change(tab, (l) => settle(picks.reduce((acc, p) => addCopies(acc, p.part.id, p.numbers), l), models, bed));
     const count = picks.reduce((sum, p) => sum + p.numbers.length, 0);
     toast.note(`${plural(count, "copy", "copies")} added to the plate.`);
+  };
+
+  /*
+   * Makers and admins: files from this computer, straight onto this tab in its filament. The first
+   * upload makes a print of your own (no review, in the queue at once); later ones add to it.
+   */
+  const createJob = useCreateJob();
+  const addParts = useAddParts();
+  const [uploadJob, setUploadJob] = useState<string | null>(null);
+  const uploadHere = async (files: File[]): Promise<boolean> => {
+    try {
+      const uploads = await Promise.all(files.map((file) => uploadFile(file, () => {})));
+      const parts = uploads.map((upload) => ({ upload, quantity: 1, material: here.material, colourName: here.colourName }));
+      const job = uploadJob
+        ? await addParts.mutateAsync({ code: uploadJob, parts })
+        : await createJob.mutateAsync({ title: nameFrom(files[0]!.name) || "Slicer print", note: "", direct: true, parts });
+      setUploadJob(job.code);
+      // The parts just made: the last ones, as parts are numbered on.
+      const fresh = job.parts.filter((p) => p.n > job.parts.length - uploads.length);
+      add(fresh.map((part) => ({ part, jobTitle: job.title, numbers: waitingNumbers(part), pool: waitingNumbers(part) })));
+      cheerBuddy();
+      return true;
+    } catch (error) {
+      sadBuddy();
+      toast.oops(error);
+      return false;
+    }
   };
 
   /* ----- keys: Delete, select all, undo ----- */
@@ -797,7 +832,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       <span className="font-mono">{editing.code}</span>
     </BackLink>
   ) : (
-    <BackLink to="/prints">All prints</BackLink>
+    <BackLink to={homes.prints.to}>{homes.prints.label}</BackLink>
   );
 
   return (
@@ -1082,6 +1117,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         known={offers}
         onBuilder={onBuilder}
         onAdd={add}
+        onUpload={canSlice(me?.role) ? uploadHere : undefined}
         thumbOf={thumbOf}
         draw={draw}
       />

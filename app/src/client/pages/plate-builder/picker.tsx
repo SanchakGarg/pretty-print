@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@client/ui/button";
 import { NumberField } from "@client/ui/fields";
@@ -6,6 +6,7 @@ import { Dialog } from "@client/ui/overlay";
 import { FilamentChip, type Thumbable } from "@client/ui/part-thumb";
 import type { PartView } from "@shared/api";
 
+import { FileInput } from "../print/drop-zone";
 import { extraNumbers } from "./copies";
 import { JobSearch, useJobOffers } from "./job-search";
 import { copiesWord, type KnownOffer, type PartOffer } from "./offers";
@@ -31,6 +32,8 @@ type Props = {
   onAdd: (picks: Pick[]) => void;
   thumbOf: (part: PartView) => Thumbable;
   draw?: (thumb: Thumbable) => void;
+  /** Makers and admins: put new files from this computer straight on the plate, in its filament. */
+  onUpload?: (files: File[]) => Promise<boolean>;
 };
 
 /** Parts in this plate's filament to put on it: waiting copies first, and anything else as extra copies. */
@@ -48,8 +51,19 @@ export function Picker(props: Props) {
 
 type Chosen = { offer: PartOffer; jobTitle: string; count: number };
 
-function Offers({ material, colourName, known, onBuilder, onAdd, onClose, thumbOf, draw }: Props) {
+function Offers({ material, colourName, known, onBuilder, onAdd, onClose, thumbOf, draw, onUpload }: Props) {
   const [q, setQ] = useState("");
+  const files = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const upload = async (picked: File[]) => {
+    if (!onUpload || !picked.length) return;
+    setUploading(true);
+    try {
+      if (await onUpload(picked)) onClose();
+    } finally {
+      setUploading(false);
+    }
+  };
   const filament = useMemo(() => ({ material, colourName }), [material, colourName]);
   const { offers, query, more } = useJobOffers({ q, filament, known, taken: onBuilder });
   const [chosen, setChosen] = useState<ReadonlyMap<string, Chosen>>(new Map());
@@ -112,6 +126,14 @@ function Offers({ material, colourName, known, onBuilder, onAdd, onClose, thumbO
         }}
       />
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5">
+        {onUpload && (
+          <>
+            <FileInput ref={files} onFiles={(picked) => void upload(picked)} />
+            <Button kind="ghost" icon="upload" busy={uploading && "Uploading"} onClick={() => files.current?.click()}>
+              Upload files
+            </Button>
+          </>
+        )}
         <span className="mr-auto text-[0.88rem] text-quiet">
           {copies ? `${copiesWord(copies)}${extras ? ` (${extras} extra)` : ""} from ${list.length} ${list.length === 1 ? "part" : "parts"}` : "Tick the parts to add"}
         </span>
