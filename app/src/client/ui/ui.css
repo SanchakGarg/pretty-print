@@ -418,3 +418,82 @@
     animation: pp-wiggle 420ms ease-in-out;
   }
 }
+
+/*
+ * ----- the hover label (ui/tooltip.tsx) -----
+ * A sticky note in marker: card, ink edge, a hard flame shadow, a slight
+ * tilt, and an ink tail at --tail pointing at what it is about. The box
+ * carries data-side (where it sits) so the tail and the way it comes in
+ * follow.
+ */
+.tip-box {
+  max-width: min(19rem, calc(100vw - 16px));
+}
+.tip-note {
+  position: relative;
+  background: var(--color-card);
+  color: var(--color-text);
+  padding: 6px 10px 7px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  border-radius: 10px 4px 9px 5px / 5px 9px 4px 10px;
+  box-shadow:
+    0 0 0 1.5px var(--color-ink),
+    3px 3px 0 1.5px var(--color-flame);
+  transform: rotate(-0.6deg);
+  --tip-from: translateY(5px);
+  animation: tip-in 150ms cubic-bezier(0.3, 0.7, 0.4, 1.35);
+}
+[data-side="bottom"] > .tip-note {
+  --tip-from: translateY(-5px);
+}
+[data-side="right"] > .tip-note {
+  --tip-from: translateX(-5px);
+}
+[data-side="left"] > .tip-note {
+  --tip-from: translateX(5px);
+}
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: var(--tip-from) rotate(-2deg) scale(0.94);
+  }
+}
+/* A small square turned on its corner; only its two outer edges are inked. */
+.tip-tail {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  background: var(--color-card);
+  left: var(--tail, 50%);
+  bottom: -4.5px;
+  transform: translateX(-50%) rotate(45deg);
+  box-shadow: 1.5px 1.5px 0 0 var(--color-ink);
+}
+[data-side="bottom"] .tip-tail {
+  bottom: auto;
+  top: -4.5px;
+  box-shadow: -1.5px -1.5px 0 0 var(--color-ink);
+}
+[data-side="right"] .tip-tail,
+[data-side="left"] .tip-tail {
+  bottom: auto;
+  top: var(--tail, 50%);
+  transform: translateY(-50%) rotate(45deg);
+}
+[data-side="right"] .tip-tail {
+  left: -4.5px;
+  box-shadow: -1.5px 1.5px 0 0 var(--color-ink);
+}
+[data-side="left"] .tip-tail {
+  left: auto;
+  right: -4.5px;
+  box-shadow: 1.5px -1.5px 0 0 var(--color-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tip-note {
+    animation: none;
+  }
+}

@@ -1,5 +1,4 @@
 import { motion } from "motion/react";
-import { Tooltip as Base } from "radix-ui";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { PixelIcon } from "./pixel/icons";
@@ -152,18 +151,5 @@ export function Tabs<T extends string>({
   );
 }
 
-/** An ink-navy label that appears on hover or focus. */
-export function Tip({ text, children, side = "top" }: { text: ReactNode; children: ReactNode; side?: "top" | "bottom" | "left" | "right" }) {
-  return (
-    <Base.Provider delayDuration={250}>
-      <Base.Root>
-        <Base.Trigger asChild>{children}</Base.Trigger>
-        <Base.Portal>
-          <Base.Content side={side} sideOffset={6} collisionPadding={10} className="z-[70] max-w-[18rem] rounded-[9px_4px_8px_5px/5px_8px_4px_9px] bg-night px-2.5 py-1.5 text-[0.8rem] font-medium leading-snug text-on-night shadow-[0_0_0_1.5px_var(--color-ink),3px_3px_0_1.5px_var(--color-flame)] motion-safe:animate-[px-rise_120ms_ease-out]">
-            {text}
-          </Base.Content>
-        </Base.Portal>
-      </Base.Root>
-    </Base.Provider>
-  );
-}
+/** The site's hover label; it lives in ./tooltip and is re-exported here for older imports. */
+export { Tip } from "./tooltip";

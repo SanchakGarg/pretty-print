@@ -9,6 +9,7 @@ import { router } from "@client/router";
 
 import { ThemePicker } from "./ui/theme/theme-picker";
 import { Toaster } from "./ui/toast";
+import { TooltipLayer } from "./ui/tooltip";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
@@ -19,6 +20,8 @@ createRoot(document.getElementById("root")!).render(
           <RouterProvider router={router} />
           {/* Pinned to the top right of every page, sign-in included. */}
           <ThemePicker />
+          {/* Every title on the site shows as the marker hover label. */}
+          <TooltipLayer />
         </Toaster>
       </MotionConfig>
     </QueryClientProvider>
