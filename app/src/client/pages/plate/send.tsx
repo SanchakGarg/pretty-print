@@ -129,11 +129,9 @@ export function SendOptionsDialog({
   const noHotend = h2c && rows.some((r) => r.options.length > 0 && !r.chosen);
   // The server's own check, word for word, for the nozzle it will print with.
   // Kinds of filament may mix on a plate, but never on one nozzle.
-  // One nozzle fed by an AMS: any colours, but one kind of filament.
-  const oneNozzle = Boolean(printer) && !many && lines.length > 1;
-  const mixup = h2c && hotends ? nozzleMixup(lines.map((l) => l.filament), hotends.map((h) => h?.side ?? null)) : oneNozzle ? nozzleMixup(lines.map((l) => l.filament), lines.map(() => 0)) : null;
+  const mixup = h2c && hotends ? nozzleMixup(lines.map((l) => l.filament), hotends.map((h) => h?.side ?? null)) : null;
   const blocker =
-    (mixup ? mixupWords(mixup, oneNozzle ? "one nozzle" : `the ${H2_NOZZLE_NAMES[mixup.extruder]?.toLowerCase() ?? "same nozzle"}`) : null) ??
+    (mixup ? mixupWords(mixup, `the ${H2_NOZZLE_NAMES[mixup.extruder]?.toLowerCase() ?? "same nozzle"}`) : null) ??
     (printer && plate.extruder !== undefined && !reslice && !h2c
       ? sendProblem(printer, { extruder: options.extruder ?? plate.extruder, nozzle: plate.nozzle, reach: plate.reach }, lines[0]?.tray ?? null, live)
       : null);

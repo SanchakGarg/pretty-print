@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Printer } from "@client/pages/plate-builder/choices";
-import { MIXED, canPaintColour, groupForPlates, materialOfSpool, nearestSpool, spoolClash, packFilaments, paletteName, rebind, spoolFilament, spoolsOf, startFilaments, startOneFilament, withBase, withSpool } from "@client/pages/plate-builder/filaments";
+import { MIXED, canPaintColour, groupForPlates, materialOfSpool, nearestSpool, spoolClash, packFilaments, paletteName, rebind, spoolsOf, startFilaments, startOneFilament, withBase, withSpool } from "@client/pages/plate-builder/filaments";
 import type { PlateFilament } from "@shared/api";
 
 const printer = (over: Partial<Printer>): Printer =>
@@ -65,20 +65,10 @@ describe("the spools under the tools", () => {
     ]);
   });
 
-  it("paints colour with an AMS or several nozzles or toolheads", () => {
+  it("paints colour only with several nozzles or toolheads", () => {
     expect(canPaintColour(h2c)).toBe(true);
     expect(canPaintColour(u1)).toBe(true);
-    expect(canPaintColour(p2s)).toBe(true);
-    expect(canPaintColour({ ...p2s, look: { ...p2s.look, ams: false } })).toBe(false);
-  });
-
-  it("keeps a one-nozzle plate to one kind of filament, in any colour", () => {
-    const pla = spoolsOf(p2s).find((s) => s.type === "PLA")!;
-    const petg = { ...pla, key: "tray-9", tray: 9, type: "PETG", extruder: null };
-    const plate = [spoolFilament(p2s, pla, "PLA")];
-    expect(spoolClash(plate, petg, String, true)).toMatch(/one kind of filament/);
-    expect(spoolClash(plate, petg, String, false)).toBeNull();
-    expect(spoolClash(plate, { ...pla, key: "tray-8", tray: 8, colourHex: "#ffffff" }, String, true)).toBeNull();
+    expect(canPaintColour(p2s)).toBe(false);
   });
 
   it("finds the nearest spool of the same material", () => {

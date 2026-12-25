@@ -1,7 +1,7 @@
 import type { ColourPaint, PartPaint, PlateFilament, PrinterView } from "@shared/api";
 import { FILAMENT_IDS, colourOf, filamentById } from "@shared/filaments";
-import { colourPaintAllowed, oneKindOnly } from "@shared/nozzles";
-import { mixupWords, nozzleMixup, nozzlesOf, plateSlotsUsed } from "@shared/plate-filaments";
+import { colourPaintAllowed } from "@shared/nozzles";
+import { mixupWords, nozzleMixup, plateSlotsUsed } from "@shared/plate-filaments";
 import { groupByFilament } from "@shared/progress";
 import { colourDistance, family } from "@shared/tray-match";
 
@@ -12,12 +12,10 @@ import { bestFilament, profilesOf, type Printer } from "./choices";
  * list of filament slots the plate prints with (slot 1 first), and each
  * part's base slot. Pure, so it can be tested without a printer.
  *
- * A printer with one nozzle and no AMS prints one filament per plate: the
- * spool picked is the plate's one filament. One with an AMS (a P2S) prints
- * several colours of one kind of filament on a plate; one with several
- * nozzles or toolheads (an H2C, a U1) several kinds, one per nozzle. Either
- * way each part starts in the loaded spool nearest the colour it asked for,
- * and colour can be painted on it.
+ * A printer with one nozzle prints one filament per plate: the spool picked
+ * is the plate's one filament. One with several nozzles or toolheads (an
+ * H2C, a U1) prints several on one plate: each part starts in the loaded
+ * spool nearest the colour it asked for, and colour can be painted on it.
  */
 
 /** One loaded spool, AMS tray or toolhead filament, as the colour strip shows it. */
@@ -71,13 +69,9 @@ export const lookOf = (printer: Pick<Printer, "code" | "look" | "engine">, view?
   link: view?.code === printer.code ? view.link : printer.engine === "bambu" ? ("bambu" as const) : ("moonraker" as const),
 });
 
-/** Colour can be painted on a plate for this printer: it has an AMS, or several nozzles or toolheads. */
+/** Colour can be painted on a plate for this printer: it has several nozzles or toolheads. */
 export const canPaintColour = (printer: Pick<Printer, "code" | "look" | "engine">, view?: PrinterView) =>
   colourPaintAllowed(lookOf(printer, view), view?.code === printer.code ? view.live : null);
-
-/** This printer has one nozzle: every colour on a plate is the same kind of filament. */
-export const oneNozzle = (printer: Pick<Printer, "code" | "look" | "engine">, view?: PrinterView) =>
-  oneKindOnly(lookOf(printer, view), view?.code === printer.code ? view.live : null);
 
 /** A spool of this material (any PLA for PLA). */
 export const sameMaterial = (spool: Pick<Spool, "type">, material: string) => Boolean(spool.type) && family(spool.type) === family(material);
@@ -90,14 +84,14 @@ export function materialOfSpool(spool: Pick<Spool, "type">): string | null {
 
 /**
  * Why a spool can't join the plate's filaments: it would put two kinds of filament on one nozzle or toolhead.
- * Null when it can (or it is already one of them). `one`: the printer has one nozzle, which every spool feeds.
+ * Null when it can (or it is already one of them).
  */
-export function spoolClash(filaments: readonly PlateFilament[], spool: Spool, nozzleName: (index: number) => string, one = false): string | null {
-  if (slotOfSpool(filaments, spool) || (spool.extruder === null && !one)) return null;
+export function spoolClash(filaments: readonly PlateFilament[], spool: Spool, nozzleName: (index: number) => string): string | null {
+  if (slotOfSpool(filaments, spool) || spool.extruder === null) return null;
   const material = materialOfSpool(spool) ?? spool.type ?? "";
   const list = [...filaments, { material }];
-  const mixup = nozzleMixup(list, [...nozzlesOf(filaments, one), one ? 0 : spool.extruder]);
-  return mixup ? (one ? `Holds ${spool.type}. One nozzle prints one kind of filament, and this plate is ${mixup.materials[0]}.` : mixupWords(mixup, `the ${nozzleName(mixup.extruder)}`)) : null;
+  const mixup = nozzleMixup(list, [...filaments.map((f) => f.extruder), spool.extruder]);
+  return mixup ? mixupWords(mixup, `the ${nozzleName(mixup.extruder)}`) : null;
 }
 
 /** The loaded spool of this material nearest to a colour, or null when none of it is loaded. `ok` can rule spools out. */
@@ -172,7 +166,7 @@ export type Asked = { id: string; material?: string; colourName: string; colourH
  * spool nearest the colour it asked for, else slot 1. With nothing of the material loaded, slot 1 is the
  * first part's own colour, tied to no spool.
  */
-export function startFilaments(printer: Printer, material: string, parts: readonly Asked[], profile: string, one = false): { filaments: PlateFilament[]; base: Record<string, number> } {
+export function startFilaments(printer: Printer, material: string, parts: readonly Asked[], profile: string): { filaments: PlateFilament[]; base: Record<string, number> } {
   const spools = spoolsOf(printer);
   let filaments: PlateFilament[] = [];
   const base: Record<string, number> = {};
@@ -182,7 +176,7 @@ export function startFilaments(printer: Printer, material: string, parts: readon
   const ordered = [...all].sort((a, b) => loadedOf(a.material) - loadedOf(b.material) || Number(b.material === material) - Number(a.material === material));
   for (const part of ordered) {
     // Never two kinds of filament on one nozzle.
-    const spool = nearestSpool(spools, part.material, part.colourHex, (sp) => !spoolClash(filaments, sp, String, one));
+    const spool = nearestSpool(spools, part.material, part.colourHex, (sp) => !spoolClash(filaments, sp, String));
     if (!spool) continue;
     const next = withSpool(filaments, printer, spool, part.material);
     filaments = next.filaments;

@@ -287,17 +287,9 @@ export function sendTarget(
 }
 
 /**
- * Colour can be painted on a plate for a printer with several nozzles or toolheads (an H2C, a U1), or one
- * nozzle fed by an AMS (a P2S, an X1). With one nozzle every colour is the same kind of filament; with
- * several, each nozzle or toolhead keeps to one kind. A single nozzle with no AMS prints one colour: the
- * tool is shown, but off.
+ * Colour can be painted on a plate only for a printer with several nozzles or toolheads (an H2C, a U1).
+ * One nozzle with an AMS (a P2S) prints one colour per plate: the tool is shown, but off.
  */
-export function colourPaintAllowed(printer: Look, live: PrinterState | null | undefined): boolean {
-  if (nozzleCount(printer, live) >= 2) return true;
-  return printer.link === "bambu" && (printer.look.ams || (live?.trays ?? []).some((t) => t.unit >= 0));
-}
+export const colourPaintAllowed = (printer: Look, live: PrinterState | null | undefined) => nozzleCount(printer, live) >= 2;
 
-/** One nozzle fed by many spools: every colour on a plate has to be the same kind of filament. */
-export const oneKindOnly = (printer: Look, live: PrinterState | null | undefined) => nozzleCount(printer, live) < 2;
-
-export const COLOUR_PAINT_OFF = "Needs an AMS, or a printer with several nozzles or toolheads.";
+export const COLOUR_PAINT_OFF = "Needs a printer with several nozzles or toolheads.";

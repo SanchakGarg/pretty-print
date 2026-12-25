@@ -75,8 +75,5 @@ export function nozzleMixup(filaments: ReadonlyArray<Pick<PlateFilament, "materi
   return null;
 }
 
-/** Each filament's nozzle for `nozzleMixup`: on a one-nozzle printer every filament shares nozzle 0. */
-export const nozzlesOf = (filaments: ReadonlyArray<Pick<PlateFilament, "extruder">>, oneNozzle: boolean) => filaments.map((f) => (oneNozzle ? 0 : f.extruder));
-
 /** "PLA and PETG can't share the left nozzle: one nozzle prints one kind of filament." */
 export const mixupWords = (m: { materials: string[] }, where: string) => `${m.materials.join(" and ")} can't share ${where}: one nozzle prints one kind of filament.`;

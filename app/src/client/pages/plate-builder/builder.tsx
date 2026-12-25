@@ -42,7 +42,6 @@ import { useToast } from "@client/ui/toast";
 import { slicerName, type AfterSave, type ArrangeInput, type ColourPaint, type NewPlateInput, type PartView, type PlateDetail, type PlateFilament, type PrintOptions, type SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
 import { COLOUR_PAINT_OFF, nozzleLabel } from "@shared/nozzles";
-import { family } from "@shared/tray-match";
 import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
 import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
@@ -57,7 +56,7 @@ import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
 import { ColourStrip } from "./colour-strip";
 import { keepTowerOnBed, towerBox, towerHits } from "./prime-tower";
-import { canPaintColour, oneNozzle, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, sameMaterial, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
+import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, sameMaterial, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
@@ -219,7 +218,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   // What is loaded changes while you build: the latest list, over the one the builder opened with.
   const freshOptions = usePrintOptions().data;
   const spoolsHere = (key: string): Spool[] => spoolsOf(freshOptions?.find((p) => p.code === printerOf(key).code) ?? printerOf(key));
-  /** Colour can be painted on this tab's plate: its printer has an AMS, or several nozzles or toolheads. */
+  /** Colour can be painted on this tab's plate: its printer has several nozzles or toolheads. */
   const paintsColour = (key: string) => canPaintColour(printerOf(key), viewFor(printerOf(key).code));
   // Where each plate starts: an edited one keeps its own; a new one takes the spools loaded nearest its parts' colours.
   const [opening] = useState(() =>
@@ -233,7 +232,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           const part = known.get(p.id)?.part;
           return part ? [{ id: p.id, material: part.material, colourName: part.colourName, colourHex: part.colourHex }] : [];
         });
-        return [t.key, startFilaments(printer, t.material, asked, profile, oneNozzle(printer))];
+        return [t.key, startFilaments(printer, t.material, asked, profile)];
       }),
     ),
   );
@@ -302,10 +301,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const { placed, trouble, advice } = checks[tab]!;
   const bed = bedOf(tab);
   const printer = printerOf(tab);
-  // An AMS, or several nozzles or toolheads: one plate holds several colours, and colour can be painted on.
+  // Several nozzles or toolheads: one plate holds several colours, and colour can be painted on.
   const colourHere = paintsColour(tab);
-  // One nozzle (fed by an AMS): every colour on the plate is the same kind of filament.
-  const oneHere = oneNozzle(printer, viewFor(printer.code));
   // The copies of the first part whose file would not open: the plate cannot be laid out round them.
   const unreadable = layout.copies.filter((c) => c.partId === layout.copies.find((x) => broken.has(x.partId))?.partId);
   const waitingHere = !unreadable.length && placed.length < layout.copies.length;
@@ -384,15 +381,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const loaded = freshOptions?.find((p) => p.code === printer.code) ?? printer;
     const list = filaments[tab] ?? [];
     const first = list[0];
-    const spools = spoolsHere(tab);
-    // One nozzle prints one kind of filament: the plate's other colours move to the new material with it.
-    const others = !colourHere ? [] : !oneHere ? list.slice(1) : list.slice(1).reduce<PlateFilament[]>((acc, f) => {
-      if (sameMaterial({ type: f.material }, material)) return [...acc, f];
-      const sp = nearestSpool(spools, material, f.colourHex, (x) => !acc.some((g) => fromSpool(g, x)));
-      return [...acc, sp ? { ...spoolFilament(loaded, sp, material), colourName: paletteName(material, f.colourHex) } : looseFilament(material, paletteName(material, f.colourHex), f.colourHex, profile)];
-    }, []);
+    const others = colourHere ? list.slice(1) : [];
     const hex = first?.colourHex ?? here.colourHex;
-    const spool = nearestSpool(spools, material, hex, (sp) => !others.some((f) => fromSpool(f, sp)) && !spoolClash(others, sp, nozzleName, oneHere));
+    const spool = nearestSpool(spoolsHere(tab), material, hex, (sp) => !others.some((f) => fromSpool(f, sp)) && !spoolClash(others, sp, nozzleName));
     const name = first && colourOf(material, first.colourName) ? first.colourName : paletteName(material, hex);
     const next = spool ? { ...spoolFilament(loaded, spool, material), profile } : looseFilament(material, name, hex, profile);
     setFilamentsOf(tab, [next, ...others]);
@@ -408,12 +399,12 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   };
   /**
    * Why a loaded spool can't go on this plate. Several nozzles: kinds of filament mix, but never on one
-   * nozzle; one nozzle: it must be the plate's kind of filament, in any colour.
+   * nozzle; one nozzle: it must be the plate's material.
    */
   const spoolBlocked = (spool: Spool): string | null => {
     if (!colourHere) return sameMaterial(spool, here.material) ? null : `Holds ${spool.type}. This plate is ${here.material}.`;
     if (!materialOfSpool(spool)) return `Holds ${spool.type}, which plates here don't print with.`;
-    return spoolClash(filaments[tab] ?? [], spool, nozzleName, oneHere);
+    return spoolClash(filaments[tab] ?? [], spool, nozzleName);
   };
 
   const pick = useCallback((id: string | null, adding = false) => {
@@ -575,9 +566,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     if (next.printerCode === now.printerCode) return;
     const to = options.find((p) => p.code === next.printerCode) ?? printer;
     replace(tab, (l) => refit(l, models, to.bed));
-    // A plate mixing kinds of filament can't go to one nozzle as it is: it splits, like a one-colour printer's.
-    const kinds = new Set((filaments[tab] ?? []).map((f) => family(f.material) ?? f.material)).size;
-    if (canPaintColour(to, viewFor(to.code)) && (kinds <= 1 || !oneNozzle(to, viewFor(to.code)))) setFilamentsOf(tab, rebind(filaments[tab] ?? [], freshOptions?.find((p) => p.code === to.code) ?? to));
+    if (canPaintColour(to, viewFor(to.code))) setFilamentsOf(tab, rebind(filaments[tab] ?? [], freshOptions?.find((p) => p.code === to.code) ?? to));
     else toOneColour(tab, to, next);
   };
 
@@ -638,8 +627,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     });
     setSelected(new Set());
     setTool(null);
-    const why = canPaintColour(to, viewFor(to.code)) ? `The ${to.name} has one nozzle, which prints one kind of filament per plate` : `The ${to.name} prints one colour per plate`;
-    if (!quiet) toast.note(`${why}, so this is ${groups.length} plates now, one per colour, each on its own tab.${painted ? " The colours painted on it were dropped." : ""}`);
+    if (!quiet) toast.note(`The ${to.name} prints one colour per plate, so this is ${groups.length} plates now, one per colour, each on its own tab.${painted ? " The colours painted on it were dropped." : ""}`);
   };
   // Parts of every colour were put on one plate for a printer with several nozzles, but this plate starts on
   // one with a single nozzle after all (another fitted better): one plate per colour, as ever.
@@ -680,7 +668,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       for (const p of picks) {
         if (layout.paint[p.part.id]) continue;
         const now = list;
-        const spool = nearestSpool(spools, p.part.material, p.part.colourHex, (sp) => !spoolClash(now, sp, nozzleName, oneHere));
+        const spool = nearestSpool(spools, p.part.material, p.part.colourHex, (sp) => !spoolClash(now, sp, nozzleName));
         if (!spool) continue;
         const got = withSpool(list, printer, spool, p.part.material);
         list = got.filaments;
