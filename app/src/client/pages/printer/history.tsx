@@ -68,7 +68,7 @@ function History({ printer }: { printer: PrinterView }) {
       <div className={`transition-opacity ${history.isPlaceholderData ? "opacity-60" : ""}`}>
         <DataTable
           caption={`Print history of ${printer.name}`}
-          minWidth="50rem"
+          minWidth="44rem"
           rows={rows}
           rowKey={(r) => r.id}
           columns={columns}

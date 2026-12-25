@@ -153,7 +153,7 @@ export default function History() {
         <div className={`transition-opacity ${history.isPlaceholderData ? "opacity-60" : ""}`} aria-busy={history.isFetching || undefined}>
           <DataTable
             caption="Print history"
-            minWidth="56rem"
+            minWidth="48rem"
             rows={rows}
             rowKey={(r) => r.id}
             columns={columns}

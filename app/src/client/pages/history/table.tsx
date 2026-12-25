@@ -10,7 +10,7 @@ import { PercentBar } from "@client/ui/progress";
 import { Swatch } from "@client/ui/select";
 import { Tip } from "@client/ui/tabs";
 
-import { RUN_LABEL, progressLine, runLength } from "./words";
+import { RUN_LABEL, byMaterial, fileAddsNothing, firstName, progressLine, runLength } from "./words";
 
 /* The columns of the History table. */
 
@@ -18,44 +18,6 @@ export const dateLine = (iso: string) => new Date(iso).toLocaleString("en-GB", {
 
 /** Creatures everywhere grow from the person's UID; the run may only carry their code. */
 const seedOf = (p: RunView["people"][number]) => (p as { id?: string }).id ?? p.code;
-
-export function People({ people }: { people: RunView["people"] }) {
-  if (people.length === 0) return <span className="whitespace-nowrap text-faint">On the printer</span>;
-  const shown = people.slice(0, 3);
-  const names = people.map((p) => p.name).join(", ");
-  return (
-    <Tip text={names}>
-      <span className="flex items-center whitespace-nowrap">
-        <span className="sr-only">{names}</span>
-        <span aria-hidden className="flex items-center">
-          {shown.map((p, i) => (
-            <span key={p.code} className={`grid place-items-center rounded-full bg-card ring-2 ring-card ${i > 0 ? "-ml-2" : ""}`} style={{ zIndex: shown.length - i }}>
-              <Creature seed={seedOf(p)} size={24} still />
-            </span>
-          ))}
-          {people.length > 3 && <span className="tnum ml-1 text-[0.8rem] text-quiet">+{people.length - 3}</span>}
-        </span>
-        {people.length === 1 && (
-          <span aria-hidden className="ml-2 max-w-[7rem] truncate">
-            {people[0]!.name}
-          </span>
-        )}
-      </span>
-    </Tip>
-  );
-}
-
-export function SentBy({ run }: { run: RunView }) {
-  if (!run.sentBy) return <span className="whitespace-nowrap text-faint">{run.source === "printer" ? "On the printer" : "—"}</span>;
-  return (
-    <span className="flex items-center gap-2 whitespace-nowrap">
-      <span aria-hidden className="grid place-items-center rounded-full bg-card">
-        <Creature seed={run.sentBy.id} size={24} still />
-      </span>
-      <span className="max-w-[7rem] truncate">{run.sentBy.name}</span>
-    </span>
-  );
-}
 
 export function Filaments({ filaments }: { filaments: RunFilament[] }) {
   const known = filaments.filter((f) => f.type || f.colourHex);
@@ -76,15 +38,6 @@ export function Grams({ run }: { run: RunView }) {
   if (run.gramsUsed != null) return <span>{formatGrams(run.gramsUsed)}</span>;
   if (run.gramsEstimated != null) return <span className="text-faint" title="What the slicer expected">~{formatGrams(run.gramsEstimated)}</span>;
   return <span className="text-faint">—</span>;
-}
-
-export function When({ iso }: { iso: string | null }) {
-  if (!iso) return <span className="text-faint">—</span>;
-  return (
-    <span className="whitespace-nowrap text-quiet" title={dateLine(iso)}>
-      {relativeTime(iso)}
-    </span>
-  );
 }
 
 /** A red warning when the printer reported a problem during the run (an AI pause, filament run out…); its words on hover. */
@@ -130,48 +83,120 @@ export function RunStatus({ run }: { run: RunView }) {
   );
 }
 
+/** The print's name on one line, its plate or file small underneath; the whole of either on hover. */
+function PrintName({ run }: { run: RunView }) {
+  const file = !run.plateCode && !fileAddsNothing(run.name, run.file) ? run.file : null;
+  return (
+    <span className="flex w-[12.5rem] max-w-[12.5rem] flex-col items-start gap-0.5 xl:w-[18rem] xl:max-w-[18rem]">
+      <Tip text={run.name}>
+        <span className="block max-w-full truncate font-semibold leading-snug">{run.name}</span>
+      </Tip>
+      {run.plateCode ? (
+        <IdChip code={run.plateCode} />
+      ) : file ? (
+        <Tip text={file}>
+          <span className="block max-w-full truncate font-mono text-[0.76rem] text-faint">{file}</span>
+        </Tip>
+      ) : null}
+    </span>
+  );
+}
+
+/** Whose print: their creatures and the first one's first name, and who sent it underneath when that is someone else. */
+function Who({ run }: { run: RunView }) {
+  const people = run.people.length ? run.people : run.sentBy ? [run.sentBy] : [];
+  if (people.length === 0) return <span className="whitespace-nowrap text-faint">On the printer</span>;
+  const shown = people.slice(0, 3);
+  const names = people.map((p) => p.name).join(", ");
+  const sender = run.sentBy && run.people.length > 0 && !run.people.some((p) => p.id === run.sentBy!.id) ? run.sentBy : null;
+  const more = people.length - 1;
+  return (
+    <span className="flex flex-col gap-0.5">
+      <Tip text={names}>
+        <span className="flex items-center whitespace-nowrap">
+          <span className="sr-only">{names}</span>
+          <span aria-hidden className="flex shrink-0 items-center">
+            {shown.map((p, i) => (
+              <span key={p.code} className={`grid place-items-center rounded-full bg-card ring-2 ring-card ${i > 0 ? "-ml-2.5" : ""}`} style={{ zIndex: shown.length - i }}>
+                <Creature seed={seedOf(p)} size={22} still />
+              </span>
+            ))}
+          </span>
+          <span aria-hidden className="ml-2 max-w-[6.5rem] truncate">
+            {firstName(people[0]!.name)}
+          </span>
+          {more > 0 && (
+            <span aria-hidden className="tnum ml-1 text-[0.8rem] text-quiet">
+              +{more}
+            </span>
+          )}
+        </span>
+      </Tip>
+      {sender && (
+        <Tip text={`Sent to the printer by ${sender.name}`}>
+          <span className="max-w-[9rem] truncate text-[0.76rem] text-faint">sent by {firstName(sender.name)}</span>
+        </Tip>
+      )}
+    </span>
+  );
+}
+
+/** Each material once, with its colours beside it: "PLA ● ● · PETG ●". */
+function FilamentLine({ filaments }: { filaments: RunFilament[] }) {
+  const groups = byMaterial(filaments);
+  if (groups.length === 0) return <span className="text-faint">—</span>;
+  return (
+    <span className="flex items-center gap-x-2.5 whitespace-nowrap text-[0.88rem]">
+      {groups.map((g) => (
+        <span key={g.type} className="inline-flex items-center gap-1.5">
+          <span className="font-semibold">{g.type}</span>
+          <span className="inline-flex items-center gap-0.5">
+            {g.colours.map((hex, i) => (
+              <Swatch key={i} hex={hex} size={11} />
+            ))}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** When it started, and how long it ran (or has been running) underneath; both dates on hover. */
+function WhenRan({ run, now }: { run: RunView; now: number }) {
+  const length = runLength(run, now);
+  const hover = run.endedAt ? `Started ${dateLine(run.startedAt)}\nEnded ${dateLine(run.endedAt)}` : `Started ${dateLine(run.startedAt)}`;
+  return (
+    <Tip text={hover}>
+      <span className="flex flex-col whitespace-nowrap">
+        <span className="text-quiet">{relativeTime(run.startedAt)}</span>
+        {length && <span className="tnum text-[0.76rem] text-faint">{length}</span>}
+      </span>
+    </Tip>
+  );
+}
+
 export function historyColumns(now: number): Column<RunView>[] {
   return [
-    {
-      key: "print",
-      header: "Print",
-      cell: (r) => (
-        <span className="flex min-w-[9rem] max-w-[16rem] flex-col items-start gap-0.5">
-          <span className="line-clamp-2 font-semibold leading-snug">{r.name}</span>
-          {r.plateCode ? (
-            <IdChip code={r.plateCode} />
-          ) : r.file && r.file !== r.name ? (
-            <span className="max-w-full truncate font-mono text-[0.78rem] text-quiet" title={r.file}>
-              {r.file}
-            </span>
-          ) : null}
-        </span>
-      ),
-    },
-    { key: "who", header: "Who", cell: (r) => <People people={r.people} /> },
-    { key: "sent", header: "Sent by", cell: (r) => <SentBy run={r} /> },
+    { key: "print", header: "Print", cell: (r) => <PrintName run={r} /> },
+    { key: "who", header: "Who", cell: (r) => <Who run={r} /> },
     {
       key: "printer",
       header: "Printer",
       cell: (r) => (
-        <Link to={`/printers/${encodeURIComponent(r.printer.code)}`} onClick={(e) => e.stopPropagation()} className="whitespace-nowrap text-link hover:underline">
-          {r.printer.name}
+        <Link
+          to={`/printers/${encodeURIComponent(r.printer.code)}`}
+          onClick={(e) => e.stopPropagation()}
+          title={r.printer.name}
+          className="inline-flex max-w-[9rem] items-center gap-1.5 whitespace-nowrap text-text hover:text-link hover:underline"
+        >
+          <PixelIcon name="printer" size={14} className="shrink-0 text-quiet" />
+          <span className="truncate">{r.printer.name}</span>
         </Link>
       ),
     },
-    { key: "filament", header: "Filament", cell: (r) => <Filaments filaments={r.filaments} /> },
+    { key: "filament", header: "Filament", cell: (r) => <FilamentLine filaments={r.filaments} /> },
     { key: "grams", header: "Grams", align: "right", cell: (r) => <span className="tnum whitespace-nowrap font-mono text-[0.84rem]"><Grams run={r} /></span> },
-    { key: "started", header: "Started", wide: true, cell: (r) => <When iso={r.startedAt} /> },
-    {
-      key: "ended",
-      header: "Ended",
-      cell: (r) => (
-        <span className="flex flex-col">
-          <When iso={r.endedAt} />
-          {runLength(r, now) && <span className="tnum whitespace-nowrap text-[0.78rem] text-faint">{runLength(r, now)}</span>}
-        </span>
-      ),
-    },
+    { key: "when", header: "When", cell: (r) => <WhenRan run={r} now={now} /> },
     {
       key: "status",
       header: "Status",
@@ -181,6 +206,12 @@ export function historyColumns(now: number): Column<RunView>[] {
           <RunAlertsMark run={r} />
         </span>
       ),
+    },
+    {
+      key: "open",
+      header: <span className="sr-only">Open</span>,
+      width: "2rem",
+      cell: () => <PixelIcon name="right" size={14} className="text-faint opacity-0 transition-opacity group-hover:opacity-100" />,
     },
   ];
 }
