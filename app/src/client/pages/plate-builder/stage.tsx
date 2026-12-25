@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { BufferAttribute, BufferGeometry, Vector3, type Group, type Mesh } from "three";
 
 import { Button } from "@client/ui/button";
+import { boxClass } from "@client/ui/fields";
 import { useMenu, type MenuEntry } from "@client/ui/context-menu";
 import { anchorFor, isMenuKey, movedFar, type Point } from "@client/ui/context-menu-logic";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { regionAt, type FlatRegion } from "@shared/geometry/coplanar";
 import { PAINT_BLOCK, PAINT_ENFORCE, PAINT_NONE, fillRegion, maskToPaint, paintFill, paintSphere, paintToMask, paintedPositions, type PaintShape, type SupportPaint } from "@shared/geometry/paint";
-import { layFlatRotation, placeModel } from "@shared/geometry/placement";
+import { IDENTITY_QUAT, eulerDegToQuat, layFlatRotation, placeModel, quatToEulerDeg, rotateBy } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
 import { plateReach } from "@shared/geometry/reach";
 import type { Quat, Vec2 } from "@shared/geometry/types";
@@ -75,7 +76,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   // Painting supports: only that object, on its own, with nothing else to touch.
   const painting = tool === "paint" && chosen ? chosen : null;
   const [held, setHeld] = useState(false);
-  const [angle, setAngle] = useState<number | null>(null);
+  // While a ring is pulled: how far, and the turn it has reached.
+  const [angle, setAngle] = useState<{ degrees: number; rotation: Quat | null } | null>(null);
   const [size, setSize] = useState(SIZE.start);
   const [shape, setShape] = useState<PaintShape>("circle");
   const [brush, setBrush] = useState<Brush>("add");
@@ -251,19 +253,27 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             onPaint={(paint) => onPaint(partId, paint)}
           />
         ))}
-        {chosen && tool === "turn" && <Rings key={chosen.copy.id} placed={chosen} pivot={pivot} turning={turning} onAngle={setAngle} onTurned={(rotation) => onTurn(chosen.copy.id, rotation)} />}
+        {chosen && tool === "turn" && <Rings key={chosen.copy.id} placed={chosen} pivot={pivot} turning={turning} onAngle={(degrees, rotation) => setAngle(degrees === null ? null : { degrees, rotation: rotation ?? null })} onTurned={(rotation) => onTurn(chosen.copy.id, rotation)} />}
       </BedCanvas>
 
-      {(tool === "flat" || tool === "turn") && (
+      {tool === "flat" && (
         <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center">
           <div className="px px-card px-rise pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-3 py-2 [--px-c:var(--color-text)] [--px-dc:var(--color-text)]">
-            {tool === "flat" && <p className="px-1 text-[0.92rem] font-semibold">Click the side that should face down</p>}
-            {tool === "turn" && <p className="tnum min-w-[11rem] px-1 text-[0.92rem] font-semibold">{angle === null ? "Pull a ring to turn it. Shift for any angle." : `${angle}°`}</p>}
+            <p className="px-1 text-[0.92rem] font-semibold">Click the side that should face down</p>
             <Button size="s" onClick={() => onTool(null)}>
-              {tool === "flat" ? "Never mind" : "Done"}
+              Never mind
             </Button>
           </div>
         </div>
+      )}
+
+      {tool === "turn" && chosen && (
+        <TurnPanel
+          rotation={angle?.rotation ?? chosen.pose.rotation}
+          pulled={angle?.degrees ?? null}
+          onTurn={(rotation) => onTurn(chosen.copy.id, rotation)}
+          onDone={() => onTool(null)}
+        />
       )}
 
       {tool === "paint" && (
@@ -339,7 +349,7 @@ function PaintPanel({
     ? { label: "Bend", value: bend, ...BEND, shown: `${bendWord(bend)} · ${bend}°`, onChange: onBend, hint: "How far a fill may turn from one face to the next" }
     : { label: "Size", value: size, ...SIZE, shown: `${size} mm`, onChange: onSize, hint: "The brush's radius" };
   return (
-    <div className="px px-card px-rise absolute top-3 left-3 z-20 flex w-[15rem] flex-col gap-3 p-3 [--px-c:var(--color-text)] [--px-dc:var(--color-text)] max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-2 max-sm:w-auto max-sm:gap-2 max-sm:p-2">
+    <div className={CORNER}>
       <div className="flex items-stretch gap-2">
       <div role="radiogroup" aria-label="Paint tool" className="grid flex-1 grid-cols-3 gap-1.5">
         {PAINT_TOOLS.map((t) => {
@@ -419,6 +429,122 @@ function PaintPanel({
       </p>
 
       <Button size="s" onClick={onDone} className="max-sm:hidden">
+        Done
+      </Button>
+    </div>
+  );
+}
+
+/** The bed's corner panel: in the top-left, or a strip along the bottom on a phone. */
+const CORNER =
+  "px px-card px-rise absolute top-3 left-3 z-20 flex w-[15rem] flex-col gap-3 p-3 [--px-c:var(--color-text)] [--px-dc:var(--color-text)] max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-2 max-sm:w-auto max-sm:gap-2 max-sm:p-2";
+
+/** A number to two places, without trailing zeros. */
+const short = (n: number) => String(Math.round(n * 100) / 100);
+
+/**
+ * A box for a number with decimals. What you type is kept as typed until
+ * Enter or leaving the box; Escape puts it back. The arrow keys step it.
+ */
+function Decimal({
+  label,
+  value,
+  unit,
+  colour,
+  step = 1,
+  min = -Infinity,
+  max = Infinity,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  unit: string;
+  colour?: string;
+  step?: number;
+  min?: number;
+  max?: number;
+  onCommit: (n: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const clamp = (n: number) => Math.min(max, Math.max(min, n));
+  const commit = () => {
+    if (draft === null) return;
+    const n = Number(draft.replace(",", "."));
+    setDraft(null);
+    if (draft.trim() !== "" && Number.isFinite(n) && clamp(n) !== value) onCommit(clamp(n));
+  };
+  return (
+    <label className="flex min-w-0 items-center gap-1.5 text-[0.82rem]">
+      {colour && <Dab colour={colour} size={9} />}
+      <span className="w-4 flex-none font-semibold">{label}</span>
+      <input
+        inputMode="decimal"
+        aria-label={`${label} in ${unit === "°" ? "degrees" : unit === "%" ? "percent" : "millimetres"}`}
+        value={draft ?? short(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          else if (e.key === "Escape") setDraft(null);
+          else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+            const by = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? step * 10 : step);
+            setDraft(null);
+            onCommit(clamp(Math.round((value + by) * 100) / 100));
+          } else return;
+          e.preventDefault();
+        }}
+        className={`${boxClass()} tnum h-8 w-full min-w-0 px-2 text-right font-semibold`}
+      />
+      <span className="w-6 flex-none text-quiet">{unit}</span>
+    </label>
+  );
+}
+
+/** The ring colours, so a box matches its hoop. */
+const AXES = [
+  { label: "X", colour: "#ff3d7f" },
+  { label: "Y", colour: "#ffd23f" },
+  { label: "Z", colour: "#8fa0ff" },
+] as const;
+
+/**
+ * Rotate, in the bed's corner: the turn as three angles to type, a quarter
+ * turn either way, and back to how it came. The rings still work alongside.
+ */
+function TurnPanel({ rotation, pulled, onTurn, onDone }: { rotation: Quat; pulled: number | null; onTurn: (rotation: Quat) => void; onDone: () => void }) {
+  const angles = quatToEulerDeg(rotation);
+  const set = (axis: number, deg: number) => {
+    const next = [...angles] as [number, number, number];
+    next[axis] = deg;
+    onTurn(eulerDegToQuat(next));
+  };
+  return (
+    <div className={CORNER}>
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-[0.86rem] font-semibold">Rotate</p>
+        <p aria-live="polite" className="tnum text-[0.8rem] text-quiet">
+          {pulled === null ? "" : `${pulled > 0 ? "+" : ""}${pulled}°`}
+        </p>
+      </div>
+      <div className="flex flex-col gap-1.5 max-sm:grid max-sm:grid-cols-3 max-sm:gap-2">
+        {AXES.map((a, i) => (
+          <Decimal key={a.label} label={a.label} colour={a.colour} unit="°" step={15} min={-360} max={360} value={angles[i]!} onCommit={(deg) => set(i, deg)} />
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <Button size="s" onClick={() => onTurn(rotateBy(rotation, eulerDegToQuat([0, 0, 90])))} title="A quarter turn to the left">
+          <PixelIcon name="rotate" size={14} className="-scale-x-100" /> 90°
+        </Button>
+        <Button size="s" onClick={() => onTurn(rotateBy(rotation, eulerDegToQuat([0, 0, -90])))} title="A quarter turn to the right">
+          <PixelIcon name="rotate" size={14} /> 90°
+        </Button>
+        <Button size="s" onClick={() => onTurn(IDENTITY_QUAT)} title="Back to how the file has it">
+          Reset
+        </Button>
+      </div>
+      <p className="text-[0.76rem] text-quiet max-sm:hidden">Or pull a ring. It stops every 15°; hold Shift for any angle.</p>
+      <Button size="s" onClick={onDone}>
         Done
       </Button>
     </div>

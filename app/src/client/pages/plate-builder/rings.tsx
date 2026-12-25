@@ -21,7 +21,7 @@ const RINGS = [
  * The model itself turns while you pull; the new pose is handed over when you
  * let go.
  */
-export function Rings({ placed, pivot, turning, onAngle, onTurned }: { placed: Placed; pivot: RefObject<Group | null>; turning: RefObject<boolean>; onAngle: (degrees: number | null) => void; onTurned: (rotation: Quat) => void }) {
+export function Rings({ placed, pivot, turning, onAngle, onTurned }: { placed: Placed; pivot: RefObject<Group | null>; turning: RefObject<boolean>; onAngle: (degrees: number | null, rotation?: Quat) => void; onTurned: (rotation: Quat) => void }) {
   const get = useThree((s) => s.get);
   const invalidate = useThree((s) => s.invalidate);
   const [over, setOver] = useState<string | null>(null);
@@ -77,7 +77,7 @@ export function Rings({ placed, pivot, turning, onAngle, onTurned }: { placed: P
     const raw = MathUtils.radToDeg(radians);
     p.degrees = event.nativeEvent.shiftKey ? Math.round(raw) : Math.round(raw / STOP) * STOP;
     pivot.current.quaternion.setFromAxisAngle(p.axis, MathUtils.degToRad(p.degrees)).multiply(p.start);
-    onAngle(p.degrees);
+    onAngle(p.degrees, quatFrom(pivot.current.quaternion));
     invalidate();
   };
 
