@@ -30,7 +30,7 @@ type Props = {
   /** Pressed with the right button: the stage opens this object's menu if the press does not drag. */
   onRightPress?: () => void;
   /** Paint and highlights, in the model's own coordinates. */
-  overlays?: Array<{ geometry: BufferGeometry; colour: string }>;
+  overlays?: Array<{ geometry: BufferGeometry; colour: string; /** See-through, to show what lies under it. */ opacity?: number }>;
   /** The Turn rings take over this group while they are in use. */
   pivotRef?: RefObject<Group | null>;
   turning?: RefObject<boolean>;
@@ -126,7 +126,8 @@ export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHi
   const pressed = (event: ThreeEvent<PointerEvent>) => {
     if (event.button !== 0) return;
     event.stopPropagation();
-    const adding = event.shiftKey || event.metaKey || event.ctrlKey;
+    // A tool keeps to the one object (Shift there means something to the tool, not "pick more").
+    const adding = mode !== "tool" && (event.shiftKey || event.metaKey || event.ctrlKey);
     onPick(adding);
     if (mode === "tool" || adding) return;
     hold(false);
@@ -188,6 +189,8 @@ export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHi
         if (e.button === 2) {
           // Only the nearest object answers; the view still turns on a right-drag (the controls are not ours to stop).
           e.stopPropagation();
+          // A tool (painting) takes the right button too: it rubs out.
+          if (mode === "tool") hit("down", e);
           onRightPress?.();
           return;
         }
@@ -218,7 +221,17 @@ export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHi
         <primitive object={shadow} dispose={null} />
         {overlays?.map((o, i) => (
           <mesh key={i} geometry={o.geometry} dispose={null} raycast={() => null} renderOrder={2}>
-            <meshBasicMaterial color={o.colour} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} toneMapped={false} side={2} />
+            <meshBasicMaterial
+              color={o.colour}
+              transparent={o.opacity !== undefined}
+              opacity={o.opacity ?? 1}
+              depthWrite={o.opacity === undefined}
+              polygonOffset
+              polygonOffsetFactor={o.opacity === undefined ? -1 : -2}
+              polygonOffsetUnits={o.opacity === undefined ? -1 : -2}
+              toneMapped={false}
+              side={2}
+            />
           </mesh>
         ))}
       </group>

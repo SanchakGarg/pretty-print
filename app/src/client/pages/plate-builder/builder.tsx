@@ -92,7 +92,9 @@ function busyElsewhere(target: EventTarget | null, closedPickers = false) {
   const el = target as HTMLElement | null;
   // A closed dropdown keeps the focus after a choice; while painting, the keys still work there.
   const picker = closedPickers ? "" : ', [role="combobox"]';
-  return Boolean(el?.closest?.(`input, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]${picker}`));
+  // Likewise a slider: it keeps the focus after a drag.
+  const inputs = closedPickers ? 'input:not([type="range"])' : "input";
+  return Boolean(el?.closest?.(`${inputs}, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]${picker}`));
 }
 
 /** A save turned away because some copies went onto another plate meanwhile: the "Someone got there first" dialog. */
@@ -1095,7 +1097,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           {view === "edit" && (
             <p className="hidden border-t border-rule px-3 py-2 text-[0.8rem] text-quiet lg:block">
               {painting
-                ? "Drag on the object to paint; drag around it to turn it, right-drag to slide, scroll to zoom. Esc or Done when you're finished."
+                ? "Left-drag paints supports, right-drag removes them, Shift for keep-off. Drag beside the object to turn it; scroll to zoom. Esc or Done when you're finished."
                 : "Drag an object to move it, or pick it to use the tools. Drag the empty bed to look around; scroll to zoom."}
             </p>
           )}

@@ -6,9 +6,8 @@ import { Button } from "@client/ui/button";
 import { useMenu, type MenuEntry } from "@client/ui/context-menu";
 import { anchorFor, isMenuKey, movedFar, type Point } from "@client/ui/context-menu-logic";
 import { PixelIcon } from "@client/ui/pixel/icons";
-import { Select } from "@client/ui/select";
 import { regionAt, type FlatRegion } from "@shared/geometry/coplanar";
-import { PAINT_BLOCK, PAINT_ENFORCE, brushValue, fillRegion, maskToPaint, paintFill, paintSphere, paintToMask, paintedPositions, type PaintBrush, type PaintShape, type SupportPaint } from "@shared/geometry/paint";
+import { PAINT_BLOCK, PAINT_ENFORCE, PAINT_NONE, fillRegion, maskToPaint, paintFill, paintSphere, paintToMask, paintedPositions, type PaintShape, type SupportPaint } from "@shared/geometry/paint";
 import { layFlatRotation, placeModel } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
 import { plateReach } from "@shared/geometry/reach";
@@ -20,11 +19,17 @@ import { Rings } from "./rings";
 import { Thing, type Hit } from "./thing";
 import type { Tool } from "./tools";
 
-const SIZES = { small: 1.5, medium: 4, big: 10 };
-type BrushSize = keyof typeof SIZES;
+/** Brush radius, mm. */
+const SIZE = { min: 0.5, max: 20, step: 0.5, start: 4 };
 /** How far a fill may bend from one triangle to the next, in degrees. */
-const BENDS = { flat: 5, gentle: 15, medium: 30, curvy: 60 };
-type Bend = keyof typeof BENDS;
+const BEND = { min: 0, max: 90, step: 5, start: 30 };
+const bendWord = (deg: number) => (deg < 10 ? "Flat face" : deg < 25 ? "Gentle" : deg < 50 ? "Medium" : "Curvy");
+
+const PAINT_TOOLS: { shape: PaintShape; label: string; icon: "paint-circle" | "paint-sphere" | "paint-fill"; key: string; hint: string }[] = [
+  { shape: "circle", label: "Circle", icon: "paint-circle", key: "1", hint: "Paints the side you see" },
+  { shape: "sphere", label: "Sphere", icon: "paint-sphere", key: "2", hint: "Paints right through, back sides too" },
+  { shape: "fill", label: "Fill a face", icon: "paint-fill", key: "3", hint: "Click a face to fill it" },
+];
 
 type Props = {
   bed: PrinterBed;
@@ -63,10 +68,27 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const painting = tool === "paint" && chosen ? chosen : null;
   const [held, setHeld] = useState(false);
   const [angle, setAngle] = useState<number | null>(null);
-  const [brush, setBrush] = useState<PaintBrush>("enforce");
-  const [brushSize, setBrushSize] = useState<BrushSize>("medium");
+  const [size, setSize] = useState(SIZE.start);
   const [shape, setShape] = useState<PaintShape>("circle");
-  const [bend, setBend] = useState<Bend>("medium");
+  const [bend, setBend] = useState(BEND.start);
+  // While painting: 1, 2, 3 pick the tool; [ and ] make the brush (or the bend) smaller or bigger.
+  useEffect(() => {
+    if (!painting) return;
+    const listen = (e: globalThis.KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || el?.closest?.('input:not([type="range"]), textarea, [role="dialog"], [role="listbox"], [role="menu"]')) return;
+      const tool = PAINT_TOOLS.find((t) => t.key === e.key);
+      if (tool) setShape(tool.shape);
+      else if (e.key === "[" || e.key === "]") {
+        const by = e.key === "]" ? 1 : -1;
+        if (shape === "fill") setBend((b) => Math.min(BEND.max, Math.max(BEND.min, b + by * BEND.step)));
+        else setSize((r) => Math.min(SIZE.max, Math.max(SIZE.min, r + by * (r < 4 ? SIZE.step : 1))));
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", listen);
+    return () => window.removeEventListener("keydown", listen);
+  }, [painting, shape]);
 
   // While an object is in hand, what it bumps into right now.
   const [bumps, setBumps] = useState<Map<string, Trouble> | null>(null);
@@ -200,10 +222,9 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             selected={selected}
             wrong={painting ? NO_TROUBLE : wrong}
             tool={tool}
-            brush={brush}
-            radius={SIZES[brushSize]}
+            radius={size}
             shape={shape}
-            fillAngle={BENDS[bend]}
+            fillAngle={bend}
             pivot={pivot}
             turning={turning}
             chosen={chosen?.copy.id ?? null}
@@ -223,76 +244,28 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
         {chosen && tool === "turn" && <Rings key={chosen.copy.id} placed={chosen} pivot={pivot} turning={turning} onAngle={setAngle} onTurned={(rotation) => onTurn(chosen.copy.id, rotation)} />}
       </BedCanvas>
 
-      {tool && (
+      {(tool === "flat" || tool === "turn") && (
         <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center">
           <div className="px px-card px-rise pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-3 py-2 [--px-c:var(--color-text)] [--px-dc:var(--color-text)]">
             {tool === "flat" && <p className="px-1 text-[0.92rem] font-semibold">Click the side that should face down</p>}
             {tool === "turn" && <p className="tnum min-w-[11rem] px-1 text-[0.92rem] font-semibold">{angle === null ? "Pull a ring to turn it. Shift for any angle." : `${angle}°`}</p>}
-            {tool === "paint" && (
-              <>
-                <Select
-                  label="Paint tool"
-                  hideLabel
-                  size="s"
-                  className="w-[13rem]"
-                  value={shape}
-                  onChange={setShape}
-                  options={[
-                    { value: "circle", label: "Circle", hint: "Paints the side you see", lead: <Tip kind="circle" /> },
-                    { value: "sphere", label: "Sphere", hint: "Paints right through, back sides too", lead: <Tip kind="sphere" /> },
-                    { value: "fill", label: "Fill a face", hint: "Click a face to fill it", lead: <Tip kind="fill" /> },
-                  ]}
-                />
-                <Select
-                  label="Brush"
-                  hideLabel
-                  size="s"
-                  className="w-[13.5rem]"
-                  value={brush}
-                  onChange={setBrush}
-                  options={[
-                    { value: "enforce", label: "Add supports", lead: <Dab colour={MARKS.enforce} /> },
-                    { value: "block", label: "Keep supports off", lead: <Dab colour={MARKS.block} /> },
-                    { value: "erase", label: "Rub out", lead: <Dab colour="#ffffff" /> },
-                  ]}
-                />
-                {shape === "fill" ? (
-                  <Select
-                    label="How far a fill bends"
-                    hideLabel
-                    size="s"
-                    className="w-[9.5rem]"
-                    value={bend}
-                    onChange={setBend}
-                    options={[
-                      { value: "flat", label: "Flat face", hint: "Stops at any edge" },
-                      { value: "gentle", label: "Gentle", hint: "Crosses slight bends" },
-                      { value: "medium", label: "Medium", hint: "Follows soft curves" },
-                      { value: "curvy", label: "Curvy", hint: "Goes round most curves" },
-                    ]}
-                  />
-                ) : (
-                <Select
-                  label="Brush size"
-                  hideLabel
-                  size="s"
-                  className="w-[8.5rem]"
-                  value={brushSize}
-                  onChange={setBrushSize}
-                  options={[
-                    { value: "small", label: "Small", lead: <Dab colour="var(--color-ink)" size={6} /> },
-                    { value: "medium", label: "Medium", lead: <Dab colour="var(--color-ink)" size={10} /> },
-                    { value: "big", label: "Big", lead: <Dab colour="var(--color-ink)" size={14} /> },
-                  ]}
-                />
-                )}
-              </>
-            )}
             <Button size="s" onClick={() => onTool(null)}>
               {tool === "flat" ? "Never mind" : "Done"}
             </Button>
           </div>
         </div>
+      )}
+
+      {tool === "paint" && (
+        <PaintPanel
+          shape={shape}
+          onShape={setShape}
+          size={size}
+          onSize={setSize}
+          bend={bend}
+          onBend={setBend}
+          onDone={() => onTool(null)}
+        />
       )}
 
       {advice && !held && !painting && (
@@ -323,14 +296,87 @@ const Dab = ({ colour, size = 12 }: { colour: string; size?: number }) => (
   </span>
 );
 
-/** A small picture of each paint tool, for the tool menu. */
-const Tip = ({ kind }: { kind: PaintShape }) => (
-  <span aria-hidden className="grid size-4 flex-none place-items-center">
-    {kind === "circle" && <span className="size-3 rounded-full border-2 border-ink" />}
-    {kind === "sphere" && <span className="size-3 rounded-full bg-ink/60 ring-2 ring-ink" />}
-    {kind === "fill" && <span className="px size-3 bg-ink [--px-c:var(--color-text)]" />}
-  </span>
-);
+/** The paint tools, in the bed's top-left corner: three tool buttons, a slider, and what each mouse button does. */
+function PaintPanel({
+  shape,
+  onShape,
+  size,
+  onSize,
+  bend,
+  onBend,
+  onDone,
+}: {
+  shape: PaintShape;
+  onShape: (shape: PaintShape) => void;
+  size: number;
+  onSize: (mm: number) => void;
+  bend: number;
+  onBend: (deg: number) => void;
+  onDone: () => void;
+}) {
+  const fill = shape === "fill";
+  const slider = fill
+    ? { label: "Bend", value: bend, ...BEND, shown: `${bendWord(bend)} · ${bend}°`, onChange: onBend, hint: "How far a fill may turn from one face to the next" }
+    : { label: "Size", value: size, ...SIZE, shown: `${size} mm`, onChange: onSize, hint: "The brush's radius" };
+  return (
+    <div className="px px-card px-rise absolute top-3 left-3 z-20 flex w-[13.5rem] flex-col gap-3 p-3 [--px-c:var(--color-text)] [--px-dc:var(--color-text)]">
+      <div role="radiogroup" aria-label="Paint tool" className="grid grid-cols-3 gap-1.5">
+        {PAINT_TOOLS.map((t) => {
+          const on = t.shape === shape;
+          return (
+            <button
+              key={t.shape}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              title={`${t.label} (${t.key}). ${t.hint}`}
+              onClick={() => onShape(t.shape)}
+              className={`flex flex-col items-center gap-0.5 rounded-[9px_4px_8px_5px/5px_8px_4px_9px] px-1 py-1.5 text-[0.7rem] leading-none font-semibold transition-colors ${on ? "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]" : "hover:bg-text/[0.06]"}`}
+            >
+              <PixelIcon name={t.icon} size={24} />
+              <span className="whitespace-nowrap">{t.label === "Fill a face" ? "Fill" : t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <label className="flex flex-col gap-1" title={slider.hint}>
+        <span className="flex items-baseline justify-between text-[0.8rem]">
+          <span className="font-semibold">{slider.label}</span>
+          <span className="tnum text-quiet">{slider.shown}</span>
+        </span>
+        <input
+          type="range"
+          min={slider.min}
+          max={slider.max}
+          step={slider.step}
+          value={slider.value}
+          onChange={(e) => slider.onChange(Number(e.target.value))}
+          className="w-full accent-[var(--color-flame)]"
+        />
+        <span className="text-[0.72rem] text-quiet">
+          <kbd>[</kbd> and <kbd>]</kbd> change it
+        </span>
+      </label>
+
+      <ul className="flex flex-col gap-1 border-t border-rule pt-2 text-[0.78rem]">
+        <li className="flex items-center gap-1.5">
+          <Dab colour={MARKS.enforce} size={10} /> <span><b>Left</b> {fill ? "click" : "drag"}: add supports</span>
+        </li>
+        <li className="flex items-center gap-1.5">
+          <Dab colour="#ffffff" size={10} /> <span><b>Right</b> {fill ? "click" : "drag"}: remove</span>
+        </li>
+        <li className="flex items-center gap-1.5">
+          <Dab colour={MARKS.block} size={10} /> <span><b>Shift</b> + left: keep supports off</span>
+        </li>
+      </ul>
+
+      <Button size="s" onClick={onDone}>
+        Done
+      </Button>
+    </div>
+  );
+}
 
 /** What painted supports look like on a model. */
 const MARKS = { enforce: "#00c2a0", block: "#ff3d7f", under: "#ffd23f" };
@@ -343,7 +389,6 @@ function PartCopies({
   chosen,
   wrong,
   tool,
-  brush,
   radius,
   shape,
   fillAngle,
@@ -363,7 +408,6 @@ function PartCopies({
   chosen: string | null;
   wrong: Map<string, Trouble>;
   tool: Tool | null;
-  brush: PaintBrush;
   radius: number;
   shape: PaintShape;
   fillAngle: number;
@@ -425,8 +469,10 @@ function PartCopies({
     };
   }, [finish]);
 
+  // What this stroke paints, from the button that started it: left adds, Shift + left keeps off, right removes.
+  const strokeValue = useRef(PAINT_ENFORCE);
   const paintAt = ({ event, body, triangle }: Hit) => {
-    const value = brushValue(brush);
+    const value = strokeValue.current;
     if (shape === "fill") {
       if (paintFill(geometry, mask, value, triangle, fillAngle)) setStrokes((n) => n + 1);
       return;
@@ -482,7 +528,8 @@ function PartCopies({
       if (shape === "fill") {
         setFillAt((now) => (now?.id === item.copy.id && now.triangle === hit.triangle ? now : { id: item.copy.id, triangle: hit.triangle }));
         // One click, one fill; a drag after it turns the view as usual.
-        if (kind === "down" && hit.event.button === 0) {
+        if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
+          strokeValue.current = valueFor(hit.event);
           painting.current = true;
           paintAt(hit);
           finish();
@@ -490,7 +537,8 @@ function PartCopies({
         return;
       }
       showTip(hit);
-      if (kind === "down" && hit.event.button === 0) {
+      if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
+        strokeValue.current = valueFor(hit.event);
         painting.current = true;
         (get().controls as { enabled: boolean } | null)!.enabled = false;
       }
@@ -524,7 +572,7 @@ function PartCopies({
             overlays={[
               ...paint,
               ...(side?.id === id && sideShape ? [{ geometry: sideShape, colour: MARKS.under }] : []),
-              ...(fillAt?.id === id && fillShape ? [{ geometry: fillShape, colour: MARKS.under }] : []),
+              ...(fillAt?.id === id && fillShape ? [{ geometry: fillShape, colour: MARKS.under, opacity: 0.45 }] : []),
             ]}
             pivotRef={isChosen ? pivot : undefined}
             turning={isChosen ? turning : undefined}
@@ -546,6 +594,8 @@ function PartCopies({
     </>
   );
 }
+
+const valueFor = (event: { button: number; shiftKey: boolean }) => (event.button === 2 ? PAINT_NONE : event.shiftKey ? PAINT_BLOCK : PAINT_ENFORCE);
 
 /** Loose triangles as a shape to draw, freed when they change. */
 function useTriangles(positions: Float32Array | null): BufferGeometry | null {
