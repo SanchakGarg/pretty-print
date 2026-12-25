@@ -18,7 +18,7 @@ export function Trays({ trays, using }: { trays: AmsTray[]; using: number | null
               aria-label={`${slotName(tray, trays)}: ${tray.type ?? "empty"}${tray.type && tray.remain != null ? `, ${tray.remain}% left` : ""}${inUse ? ", in use" : ""}`}
               className={`px flex min-w-0 items-center gap-2.5 bg-well p-2.5 ${inUse ? "[--px-b:2px] [--px-c:var(--color-run)]" : "[--px-c:var(--color-rule)]"}`}
             >
-              <Spool3D colour={tray.colour} colours={tray.colours} remain={tray.remain} turning={inUse} empty={!tray.type} size={58} />
+              <Spool3D colour={tray.colour} colours={tray.colours} remain={tray.remain} turning={inUse} empty={!tray.type} size={76} />
               <span className="flex min-w-0 flex-col gap-0.5">
                 <span className="flex items-center gap-1">
                   <span className="font-mono text-[0.76rem] font-semibold text-quiet">{slotName(tray, trays)}</span>

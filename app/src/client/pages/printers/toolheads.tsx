@@ -77,7 +77,7 @@ export function Toolheads({
                     colour={t.filament?.colour ?? null}
                     empty={!t.filament}
                     turning={t.active && Boolean(t.filament)}
-                    size={30}
+                    size={44}
                   />
                   <span className="truncate">
                     {t.filament?.type ?? "Empty"}

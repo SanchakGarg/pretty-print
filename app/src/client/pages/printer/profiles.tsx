@@ -22,6 +22,7 @@ import { ColourPicker, type ColourValue } from "@client/ui/colour-picker";
 import { SearchField, TextField } from "@client/ui/fields";
 import { Dialog } from "@client/ui/overlay";
 import { PixelIcon } from "@client/ui/pixel/icons";
+import { Spool3D } from "@client/ui/spool";
 import { Select, Swatch } from "@client/ui/select";
 import { Skeleton } from "@client/ui/surface";
 import { Tabs } from "@client/ui/tabs";
@@ -630,9 +631,9 @@ function LoadedNow({ printer, data }: { printer: PrinterView; data: PrinterProfi
           const row = m?.colourId ? data.filaments.find((p) => p.id === m.profileId)?.colours.find((c) => c.colourId === m.colourId) : undefined;
           const colour = m?.colourId ? profileColourLook(row ?? { colourId: m.colourId }) : null;
           return (
-            <li key={t.tray} className="flex items-center gap-2.5 py-1.5">
+            <li key={t.tray} className="flex items-center gap-3 py-1.5">
               <span className="w-[4.5rem] flex-none font-mono text-[0.76rem] font-semibold text-quiet">{t.label}</span>
-              <Swatch hex={t.type ? (t.colourStops ?? t.colourHex) : null} size={14} />
+              <Spool3D colour={t.colourHex} colours={t.colourStops} empty={!t.type} size={36} />
               <span className="min-w-0 flex-1 truncate text-[0.88rem]">
                 {!t.type ? (
                   <span className="text-faint">Empty</span>

@@ -113,7 +113,7 @@ function Chip({ hex, top, bottom, slot, on, why, title, onClick }: { hex: string
       className={`wiggle-on-hover relative inline-flex min-h-9 select-none items-center gap-1.5 ${SHAPE} px-1.5 py-1 text-left transition-colors ${why ? "cursor-not-allowed opacity-40" : on ? ON : "hover:bg-text/[0.06] active:bg-text/[0.1]"}`}
     >
       <span className="relative flex-none">
-        <Spool3D colour={hex} size={30} />
+        <Spool3D colour={hex} size={40} />
         {slot !== null && (
           <span aria-hidden className="tnum absolute -right-1.5 -top-1.5 grid size-[15px] place-items-center rounded-full border-[1.5px] border-ink bg-card text-[0.6rem] font-bold leading-none text-text">
             {slot}
@@ -132,7 +132,7 @@ function Chip({ hex, top, bottom, slot, on, why, title, onClick }: { hex: string
 function EmptySlot({ place }: { place: string }) {
   return (
     <span title={`${place} is empty`} className={`relative inline-flex min-h-9 select-none items-center gap-1.5 ${SHAPE} px-1.5 py-1 opacity-60`}>
-      <Spool3D colour={null} empty size={30} />
+      <Spool3D colour={null} empty size={40} />
       <span className="flex flex-col leading-none">
         <span className="whitespace-nowrap text-[0.72rem] font-semibold text-quiet">Empty</span>
         <span className="whitespace-nowrap text-[0.66rem] text-faint">{place}</span>
