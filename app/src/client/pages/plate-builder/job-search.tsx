@@ -24,7 +24,7 @@ import { jobPicks, offerJobs, searchOffers, type JobOffer, type KnownOffer, type
 
 /** The jobs that can go on a plate, as offers, narrowed by the search. */
 export function useJobOffers({ q, filament, known, taken }: { q: string; filament?: FilamentKey; known?: readonly KnownOffer[]; taken?: (partId: string) => ReadonlySet<number> }) {
-  const query = useJobs({ scope: "all", status: "printable", material: filament?.material, colour: filament?.colourName, q: q.trim() || undefined, sort: "newest" });
+  const query = useJobs({ scope: "all", status: "printable", material: filament?.material, colour: filament?.colourName || undefined, q: q.trim() || undefined, sort: "newest" });
   const offers = useMemo(() => searchOffers(offerJobs(query.data?.items ?? [], { filament, known, taken }), q), [query.data, filament, known, taken, q]);
   const more = query.data ? query.data.total - query.data.items.length : 0;
   return { offers, query, more };

@@ -25,6 +25,8 @@ type Props = {
   material: string;
   colourName: string;
   colourHex: string;
+  /** The plate prints several colours (an H2C, a U1): any part in its material can go on. */
+  anyColour?: boolean;
   /** Parts the builder already knows, with copies it could put back (removed ones). */
   known: Offer[];
   /** Copy numbers of a part already on any tab. */
@@ -38,11 +40,19 @@ type Props = {
 
 /** Parts in this plate's filament to put on it: waiting copies first, and anything else as extra copies. */
 export function Picker(props: Props) {
-  const { open, onClose, material, colourName, colourHex } = props;
+  const { open, onClose, material, colourName, colourHex, anyColour } = props;
   return (
     <Dialog open={open} onClose={onClose} title="Add parts" wide>
       <p className="mb-4 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[0.92rem] text-quiet">
-        Prints in <FilamentChip material={material} colourName={colourName} colourHex={colourHex} className="text-text" /> only: a plate prints in one filament. A part with nothing waiting goes on as extra copies.
+        {anyColour ? (
+          <>
+            Any colour of <FilamentChip material={material} colourName={null} colourHex={colourHex} className="text-text" />: each part starts in the loaded spool nearest its colour. A part with nothing waiting goes on as extra copies.
+          </>
+        ) : (
+          <>
+            Prints in <FilamentChip material={material} colourName={colourName} colourHex={colourHex} className="text-text" /> only: a plate prints in one filament. A part with nothing waiting goes on as extra copies.
+          </>
+        )}
       </p>
       <Offers {...props} />
     </Dialog>
@@ -51,7 +61,7 @@ export function Picker(props: Props) {
 
 type Chosen = { offer: PartOffer; jobTitle: string; count: number };
 
-function Offers({ material, colourName, known, onBuilder, onAdd, onClose, thumbOf, draw, onUpload }: Props) {
+function Offers({ material, colourName, anyColour, known, onBuilder, onAdd, onClose, thumbOf, draw, onUpload }: Props) {
   const [q, setQ] = useState("");
   const files = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -64,7 +74,7 @@ function Offers({ material, colourName, known, onBuilder, onAdd, onClose, thumbO
       setUploading(false);
     }
   };
-  const filament = useMemo(() => ({ material, colourName }), [material, colourName]);
+  const filament = useMemo(() => ({ material, colourName: anyColour ? "" : colourName }), [material, colourName, anyColour]);
   const { offers, query, more } = useJobOffers({ q, filament, known, taken: onBuilder });
   const [chosen, setChosen] = useState<ReadonlyMap<string, Chosen>>(new Map());
 
@@ -108,7 +118,7 @@ function Offers({ material, colourName, known, onBuilder, onAdd, onClose, thumbO
         query={query}
         offers={offers}
         more={more}
-        empty={{ title: "Nothing to add", text: `No prints in ${material} · ${colourName} are in the queue or done.` }}
+        empty={{ title: "Nothing to add", text: `No prints in ${anyColour ? material : `${material} · ${colourName}`} are in the queue or done.` }}
         picked={(id) => chosen.has(id)}
         onPick={pick}
         thumbOf={thumbOf}

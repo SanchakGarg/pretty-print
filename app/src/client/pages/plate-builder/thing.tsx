@@ -2,7 +2,7 @@ import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 import { MathUtils, Plane, Quaternion, Vector3, type BufferGeometry, type Group, type Mesh } from "three";
 
-import { makeInkModel, makeShadow } from "@client/three/ink";
+import { makeInkModel, makePatch, makeShadow, setPatchColour } from "@client/three/ink";
 import { ensureBvh, fastRaycast } from "@shared/geometry/bvh";
 import type { Vec2 } from "@shared/geometry/types";
 
@@ -29,6 +29,8 @@ type Props = {
   onHit?: (kind: "down" | "move" | "out" | "click", hit: Hit) => void;
   /** Pressed with the right button: the stage opens this object's menu if the press does not drag. */
   onRightPress?: () => void;
+  /** Colours painted on it, drawn with the same marker shading as the model. In the model's own coordinates. */
+  patches?: Array<{ geometry: BufferGeometry; colour: string }>;
   /** Paint and highlights, in the model's own coordinates. */
   overlays?: Array<{ geometry: BufferGeometry; colour: string; /** See-through, to show what lies under it. */ opacity?: number }>;
   /** The Turn rings take over this group while they are in use. */
@@ -41,7 +43,7 @@ type Props = {
  * pointer across the bed, and lands where you let go. Whenever its spot
  * changes for another reason it glides there.
  */
-export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHit, onRightPress, overlays, pivotRef, turning }: Props) {
+export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHit, onRightPress, patches, overlays, pivotRef, turning }: Props) {
   const { model, transform } = placed;
   const { geometry } = model;
   const get = useThree((s) => s.get);
@@ -225,6 +227,7 @@ export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHi
       <group position={transform.meshOffset}>
         <primitive object={ink.object} dispose={null} />
         <primitive object={shadow} dispose={null} />
+        {patches?.map((p) => <Patch key={p.geometry.uuid} shape={p.geometry} colour={p.colour} />)}
         {overlays?.map((o, i) => (
           <mesh key={i} geometry={o.geometry} dispose={null} raycast={() => null} renderOrder={2}>
             <meshBasicMaterial
@@ -243,4 +246,16 @@ export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHi
       </group>
     </group>
   );
+}
+
+/** One colour painted on a model, shaded like the model under it. */
+function Patch({ shape, colour }: { shape: BufferGeometry; colour: string }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const mesh = useMemo(() => makePatch(shape, colour), [shape]);
+  useEffect(() => () => mesh.material.dispose(), [mesh]);
+  useLayoutEffect(() => {
+    setPatchColour(mesh.material, colour);
+    invalidate();
+  }, [mesh, colour, invalidate]);
+  return <primitive object={mesh} dispose={null} />;
 }

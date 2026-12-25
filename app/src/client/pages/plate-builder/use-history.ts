@@ -70,11 +70,16 @@ export function useHistory(start: () => Record<string, Layout>) {
     });
   }, []);
 
+  /** A tab's plate set afresh, with no history: a new tab, or one split off another. */
+  const put = useCallback((tab: string, layout: Layout) => {
+    set((all) => ({ ...all, [tab]: { now: layout, past: [], future: [] } }));
+  }, []);
+
   const layouts = useMemo(() => Object.fromEntries(Object.entries(lines).map(([tab, line]) => [tab, line.now])), [lines]);
   const canUndo = (tab: string) => Boolean(lines[tab]?.past.length);
   const canRedo = (tab: string) => Boolean(lines[tab]?.future.length);
   /** How many steps back undo can go: a mark to stop at. */
   const depth = (tab: string) => lines[tab]?.past.length ?? 0;
 
-  return { layouts, change, replace, replaceAll, undo, redo, canUndo, canRedo, depth };
+  return { layouts, change, replace, replaceAll, put, undo, redo, canUndo, canRedo, depth };
 }

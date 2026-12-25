@@ -22,13 +22,23 @@ export type Keys = ReturnType<typeof keyWords>;
  */
 export function objectMenu(
   count: number,
-  o: { tools: boolean; keys: Keys; onTool: (tool: Tool) => void; onClone: () => void; /** Why Clone is off, if it is. */ cloneWhy: string | null; onRemove: () => void },
+  o: {
+    tools: boolean;
+    keys: Keys;
+    onTool: (tool: Tool) => void;
+    onClone: () => void;
+    /** Why Clone is off, if it is. */
+    cloneWhy: string | null;
+    onRemove: () => void;
+    /** Why a tool is off (Paint colour on a one-nozzle printer), if it is. */
+    toolWhy?: (tool: Tool) => string | null;
+  },
 ): MenuEntry[] {
   if (count < 1) return [];
   const one = count === 1 && o.tools;
   const many = count === 1 ? "" : ` ${count} objects`;
   return [
-    ...(one ? TOOLS.map((t): MenuEntry => ({ label: t.label, icon: t.icon, keys: t.shortcut, onSelect: () => o.onTool(t.tool) })) : []),
+    ...(one ? TOOLS.map((t): MenuEntry => ({ label: t.label, icon: t.icon, keys: t.shortcut, onSelect: () => o.onTool(t.tool), disabled: o.toolWhy?.(t.tool) ?? false })) : []),
     ...(one ? [{ kind: "separator" } as const] : []),
     ...(o.tools ? [{ label: `${CLONE.label}${many}`, icon: CLONE.icon, keys: CLONE.shortcut, onSelect: o.onClone, disabled: o.cloneWhy ?? false } satisfies MenuEntry] : []),
     { label: `${REMOVE.label}${many}`, icon: REMOVE.icon, danger: true, keys: o.keys.remove, onSelect: o.onRemove },

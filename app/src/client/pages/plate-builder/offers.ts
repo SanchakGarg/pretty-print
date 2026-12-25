@@ -50,7 +50,8 @@ function withFree(job: { state: JobState }, part: PartView, free: number[]): Par
   return { part, free, standing: free.length ? `${copiesWord(free.length)} waiting` : standingOf(job, part) };
 }
 
-const inFilament = (part: PartView, filament?: FilamentKey) => !filament || (part.material === filament.material && part.colourName === filament.colourName);
+/** In the plate's filament. A plate with colours on it (an H2C, a U1) takes any colour of its material: `colourName` is "". */
+const inFilament = (part: PartView, filament?: FilamentKey) => !filament || (part.material === filament.material && (filament.colourName === "" || part.colourName === filament.colourName));
 
 /**
  * The jobs to offer, from a page of jobs. Only jobs in the queue or done, and

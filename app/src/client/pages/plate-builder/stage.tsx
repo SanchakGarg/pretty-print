@@ -8,7 +8,9 @@ import { useMenu, type MenuEntry } from "@client/ui/context-menu";
 import { anchorFor, isMenuKey, movedFar, type Point } from "@client/ui/context-menu-logic";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { regionAt, type FlatRegion } from "@shared/geometry/coplanar";
-import { PAINT_BLOCK, PAINT_ENFORCE, PAINT_NONE, fillRegion, maskToPaint, paintFill, paintSphere, paintToMask, paintedPositions, type PaintShape, type SupportPaint } from "@shared/geometry/paint";
+import { PAINT_BLOCK, PAINT_ENFORCE, PAINT_NONE, colourToMask, colourValue, fillRegion, maskToColour, maskToPaint, paintFill, paintSphere, paintToMask, paintedPositions, paintedSlots, type PaintShape, type SupportPaint } from "@shared/geometry/paint";
+import { maskedTriangles } from "@client/three/ink";
+import type { ColourPaint } from "@shared/api";
 import { IDENTITY_QUAT, eulerDegToQuat, layFlatRotation, placeModel, quatToEulerDeg, rotateBy } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
 import { plateReach } from "@shared/geometry/reach";
@@ -19,7 +21,7 @@ import { keepOnBed, troubles, type Placed, type Trouble } from "./layout";
 import { ScaleHandles } from "./handles";
 import { Rings } from "./rings";
 import { Thing, type Hit } from "./thing";
-import type { Tool } from "./tools";
+import { isPaintTool, type Tool } from "./tools";
 
 /** Brush radius, mm. */
 const SIZE = { min: 0.5, max: 20, step: 0.5, start: 4 };
@@ -47,7 +49,12 @@ type Props = {
   trouble: Map<string, Trouble>;
   /** What to do about it. */
   advice: string | null;
+  /** The colour a part is drawn in when it has no colour of its own (a one-colour plate). */
   colour: string;
+  /** Each filament slot's colour, slot 1 first: a part is drawn in its base slot's, with painted slots on top. */
+  slotColours?: readonly string[];
+  /** Painting colour: the slot a left-drag paints, and what it is called. */
+  brush?: { slot: number; name: string };
   /** "motor_mount_v3.stl, J-7K3QX-2 copy 3", for reading aloud. */
   nameOf: (copyId: string) => string;
   selected: ReadonlySet<string>;
@@ -62,6 +69,8 @@ type Props = {
   /** Make one copy bigger or smaller, along its own axes. */
   onScale: (copyId: string, scale: Vec3) => void;
   onPaint: (partId: string, paint: SupportPaint) => void;
+  /** Colour painted on a part (for all its copies). */
+  onColour?: (partId: string, colour: ColourPaint) => void;
   /** The right-click menu for these objects, or for the empty bed (null). */
   menuFor?: (ids: string[] | null) => MenuEntry[];
 };
@@ -73,11 +82,11 @@ export function hotZonesOf(reach: readonly number[] | null, bed: Pick<PrinterBed
 }
 
 /** The bed with everything on it. Hold an object and drag it; click one for more. */
-export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onScale, onPaint, menuFor }: Props) {
+export function Stage({ bed, placed, trouble, advice, colour, slotColours = [], brush: colourBrush, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onScale, onPaint, onColour, menuFor }: Props) {
   // The tools work on one object at a time: the only one picked.
   const chosen = selected.size === 1 ? (placed.find((p) => selected.has(p.copy.id)) ?? null) : null;
-  // Painting supports: only that object, on its own, with nothing else to touch.
-  const painting = tool === "paint" && chosen ? chosen : null;
+  // Painting supports or colour: only that object, on its own, with nothing else to touch.
+  const painting = isPaintTool(tool) && chosen ? chosen : null;
   const [held, setHeld] = useState(false);
   // While a ring is pulled: how far, and the turn it has reached.
   const [angle, setAngle] = useState<{ degrees: number; rotation: Quat | null } | null>(null);
@@ -237,6 +246,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             key={partId}
             copies={shown.filter((p) => p.copy.partId === partId)}
             colour={colour}
+            slotColours={slotColours}
+            brushSlot={colourBrush?.slot ?? 1}
             selected={selected}
             wrong={painting ? NO_TROUBLE : wrong}
             tool={tool}
@@ -258,6 +269,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
               onTool(null);
             }}
             onPaint={(paint) => onPaint(partId, paint)}
+            onColour={(paint) => onColour?.(partId, paint)}
           />
         ))}
         {chosen && tool === "scale" && (
@@ -290,8 +302,9 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
         <ScalePanel placed={chosen} live={liveScale} bed={bed} even={even} onEven={setEven} onScale={(scale) => onScale(chosen.copy.id, scale)} onDone={() => onTool(null)} />
       )}
 
-      {tool === "paint" && (
+      {isPaintTool(tool) && (
         <PaintPanel
+          colour={tool === "colour" ? { hex: slotColours[(colourBrush?.slot ?? 1) - 1] ?? colour, name: colourBrush?.name ?? "" } : null}
           shape={shape}
           onShape={setShape}
           size={size}
@@ -347,7 +360,10 @@ function PaintPanel({
   brush,
   onBrush,
   onDone,
+  colour,
 }: {
+  /** Painting colour: the brush's colour, picked in the strip over the bed. Null: painting supports. */
+  colour: { hex: string; name: string } | null;
   shape: PaintShape;
   onShape: (shape: PaintShape) => void;
   size: number;
@@ -390,6 +406,15 @@ function PaintPanel({
       </Button>
       </div>
 
+      {colour ? (
+        <p className="flex items-center gap-2 rounded-[7px] bg-text/[0.06] px-2 py-1.5 text-[0.78rem] leading-tight">
+          <Dab colour={colour.hex} size={12} />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-semibold">{colour.name}</span>
+            <span className="text-quiet max-sm:hidden"> · pick another above</span>
+          </span>
+        </p>
+      ) : (
       <div role="radiogroup" aria-label="What it paints" className="grid grid-cols-3 gap-0.5 rounded-[7px] bg-text/[0.06] p-0.5">
         {BRUSHES.map((b) => {
           const on = b.brush === brush;
@@ -408,6 +433,7 @@ function PaintPanel({
           );
         })}
       </div>
+      )}
 
       <label className="flex flex-col gap-1 max-sm:flex-row max-sm:items-center max-sm:gap-2" title={slider.hint}>
         <span className="flex items-baseline justify-between gap-2 text-[0.8rem] max-sm:order-last max-sm:flex-none">
@@ -431,12 +457,25 @@ function PaintPanel({
 
       {/* With a mouse, the buttons are quicker than the switch; on a touch screen the switch is all there is. */}
       <ul className="flex flex-col gap-1 border-t border-rule pt-2 text-[0.78rem] pointer-coarse:hidden max-sm:hidden">
-        <li className="flex items-center gap-1.5">
-          <Dab colour="#ffffff" size={10} /> <span><b>Right</b> {fill ? "click" : "drag"}: remove</span>
-        </li>
-        <li className="flex items-center gap-1.5">
-          <Dab colour={MARKS.block} size={10} /> <span><b>Shift</b> + left: keep supports off</span>
-        </li>
+        {colour ? (
+          <>
+            <li className="flex items-center gap-1.5">
+              <Dab colour={colour.hex} size={10} /> <span><b>Left</b> {fill ? "click" : "drag"}: paint</span>
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Dab colour="#ffffff" size={10} /> <span><b>Right</b> {fill ? "click" : "drag"}: back to its own colour</span>
+            </li>
+          </>
+        ) : (
+          <>
+            <li className="flex items-center gap-1.5">
+              <Dab colour="#ffffff" size={10} /> <span><b>Right</b> {fill ? "click" : "drag"}: remove</span>
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Dab colour={MARKS.block} size={10} /> <span><b>Shift</b> + left: keep supports off</span>
+            </li>
+          </>
+        )}
       </ul>
       <p className="hidden border-t border-rule pt-2 text-[0.78rem] text-quiet pointer-coarse:block max-sm:hidden!">
         {fill ? "Tap a face to fill it." : "Drag on the object to paint."} Drag beside it to turn it; pinch to zoom.
@@ -718,6 +757,8 @@ const MARKS = { enforce: "#00c2a0", block: "#ff3d7f", under: "#ffd23f" };
 function PartCopies({
   copies,
   colour,
+  slotColours,
+  brushSlot,
   selected,
   chosen,
   wrong,
@@ -734,9 +775,12 @@ function PartCopies({
   drop,
   onFlat,
   onPaint,
+  onColour,
 }: {
   copies: Placed[];
   colour: string;
+  slotColours: readonly string[];
+  brushSlot: number;
   selected: ReadonlySet<string>;
   /** The one object the tools work on. */
   chosen: string | null;
@@ -754,6 +798,7 @@ function PartCopies({
   drop: (item: Placed) => (at: Vec2 | null) => void;
   onFlat: (copyId: string, rotation: Quat) => void;
   onPaint: (paint: SupportPaint) => void;
+  onColour: (colour: ColourPaint) => void;
 }) {
   const get = useThree((s) => s.get);
   const invalidate = useThree((s) => s.invalidate);
@@ -780,21 +825,39 @@ function PartCopies({
 
   /* ----- painting supports ----- */
 
-  const mask = useMemo(() => paintToMask(pose.paint, triangleCount), [pose.paint, triangleCount]);
+  const supportPaint = useMemo(() => ({ enforce: pose.paint.enforce, block: pose.paint.block }), [pose.paint.enforce, pose.paint.block]);
+  const mask = useMemo(() => paintToMask(supportPaint, triangleCount), [supportPaint, triangleCount]);
   const [strokes, setStrokes] = useState(0);
   // `strokes` says the mask changed in place.
   const enforced = useTriangles(useMemo(() => paintedPositions(geometry, mask, PAINT_ENFORCE), [geometry, mask, strokes]));
   const blocked = useTriangles(useMemo(() => paintedPositions(geometry, mask, PAINT_BLOCK), [geometry, mask, strokes]));
 
+  /* ----- colour: the base slot, and a byte per triangle for the slots painted over it ----- */
+
+  const base = pose.paint.colour?.base ?? 1;
+  const colourMask = useMemo(() => colourToMask(pose.paint.colour, triangleCount), [pose.paint.colour, triangleCount]);
+  const bodyColour = slotColours[base - 1] ?? colour;
+  const patches = useMemo(
+    () => paintedSlots(colourMask).flatMap((slot) => {
+      const shape = maskedTriangles(geometry, colourMask, slot);
+      return shape ? [{ slot, shape }] : [];
+    }),
+    [geometry, colourMask, strokes],
+  );
+  useEffect(() => () => patches.forEach((p) => p.shape.dispose()), [patches]);
+
   const painting = useRef(false);
+  // Which mask the stroke under way paints on.
+  const stroking = useRef<"paint" | "colour">("paint");
   const tip = useRef<Mesh>(null);
   const finish = useCallback(() => {
     if (!painting.current) return;
     painting.current = false;
     const controls = get().controls as { enabled: boolean } | null;
     if (controls) controls.enabled = true;
-    onPaint(maskToPaint(mask));
-  }, [get, mask, onPaint]);
+    if (stroking.current === "colour") onColour(maskToColour(colourMask, base));
+    else onPaint(maskToPaint(mask));
+  }, [get, mask, colourMask, base, onPaint, onColour]);
   useEffect(() => {
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
@@ -805,11 +868,17 @@ function PartCopies({
   }, [finish]);
 
   // What this stroke paints, from the button that started it: left adds, Shift + left keeps off, right removes.
+  // Painting colour, left paints the brush's slot and right goes back to the part's own.
   const strokeValue = useRef(PAINT_ENFORCE);
+  const startStroke = (event: { button: number; shiftKey: boolean }) => {
+    stroking.current = tool === "colour" ? "colour" : "paint";
+    strokeValue.current = tool === "colour" ? (event.button === 2 ? PAINT_NONE : colourValue(brushSlot, base)) : valueFor(event, brush);
+  };
   const paintAt = ({ event, body, triangle }: Hit, item: Placed) => {
     const value = strokeValue.current;
+    const target = stroking.current === "colour" ? colourMask : mask;
     if (shape === "fill") {
-      if (paintFill(geometry, mask, value, triangle, fillAngle)) setStrokes((n) => n + 1);
+      if (paintFill(geometry, target, value, triangle, fillAngle)) setStrokes((n) => n + 1);
       return;
     }
     const at = body.worldToLocal(event.point.clone());
@@ -817,14 +886,14 @@ function PartCopies({
     const eye = shape === "circle" ? body.worldToLocal(get().camera.position.clone()).toArray() : null;
     // The brush is in mm on the bed; the model's own units are stretched by its scale.
     const [kx, ky, kz] = item.pose.scale ?? [1, 1, 1];
-    if (paintSphere(geometry, mask, value, triangle, at.toArray(), (radius * 3) / (kx + ky + kz), eye)) setStrokes((n) => n + 1);
+    if (paintSphere(geometry, target, value, triangle, at.toArray(), (radius * 3) / (kx + ky + kz), eye)) setStrokes((n) => n + 1);
   };
 
   /* ----- fill: the face under the pointer lights up ----- */
 
   const [fillAt, setFillAt] = useState<{ id: string; triangle: number } | null>(null);
   useEffect(() => {
-    if (tool !== "paint" || shape !== "fill") setFillAt(null);
+    if (!isPaintTool(tool) || shape !== "fill") setFillAt(null);
   }, [tool, shape]);
   const fillShape = useTriangles(
     useMemo(() => {
@@ -855,7 +924,7 @@ function PartCopies({
       if (kind === "click" && region) onFlat(item.copy.id, layFlatRotation(region.normal, item.pose.rotation, item.pose.scale));
       else if (region !== side?.region) setSide(region ? { id: item.copy.id, region } : null);
     }
-    if (tool === "paint") {
+    if (isPaintTool(tool)) {
       if (kind === "out") {
         if (tip.current) tip.current.visible = false;
         setFillAt(null);
@@ -866,7 +935,7 @@ function PartCopies({
         setFillAt((now) => (now?.id === item.copy.id && now.triangle === hit.triangle ? now : { id: item.copy.id, triangle: hit.triangle }));
         // One click, one fill; a drag after it turns the view as usual.
         if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
-          strokeValue.current = valueFor(hit.event, brush);
+          startStroke(hit.event);
           painting.current = true;
           paintAt(hit, item);
           finish();
@@ -875,7 +944,7 @@ function PartCopies({
       }
       showTip(hit);
       if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
-        strokeValue.current = valueFor(hit.event, brush);
+        startStroke(hit.event);
         painting.current = true;
         (get().controls as { enabled: boolean } | null)!.enabled = false;
       }
@@ -883,10 +952,11 @@ function PartCopies({
     }
   };
 
-  const paint = [
-    ...(enforced ? [{ geometry: enforced, colour: MARKS.enforce }] : []),
-    ...(blocked ? [{ geometry: blocked, colour: MARKS.block }] : []),
-  ];
+  // Painting colour, the support marks step aside so the colours show.
+  const paint =
+    tool === "colour"
+      ? []
+      : [...(enforced ? [{ geometry: enforced, colour: MARKS.enforce }] : []), ...(blocked ? [{ geometry: blocked, colour: MARKS.block }] : [])];
 
   return (
     <>
@@ -898,7 +968,8 @@ function PartCopies({
           <Thing
             key={id}
             placed={item}
-            colour={colour}
+            colour={bodyColour}
+            patches={patches.map((p) => ({ geometry: p.shape, colour: slotColours[p.slot - 1] ?? colour }))}
             look={wrong.has(id) ? "wrong" : isPicked ? "picked" : "plain"}
             mode={tool ? "tool" : "drag"}
             onPick={(adding) => onPick(id, adding)}
@@ -916,13 +987,13 @@ function PartCopies({
           />
         );
       })}
-      {tool === "paint" && shape === "circle" && (
+      {isPaintTool(tool) && shape === "circle" && (
         <mesh ref={tip} visible={false} raycast={() => null} renderOrder={5}>
           <ringGeometry args={[radius * 0.9, radius, 40]} />
           <meshBasicMaterial color="#17172b" depthTest={false} transparent side={2} toneMapped={false} />
         </mesh>
       )}
-      {tool === "paint" && shape === "sphere" && (
+      {isPaintTool(tool) && shape === "sphere" && (
         <mesh ref={tip} visible={false} raycast={() => null} renderOrder={5}>
           <sphereGeometry args={[radius, 24, 16]} />
           <meshBasicMaterial color="#17172b" depthTest={false} transparent opacity={0.25} toneMapped={false} />

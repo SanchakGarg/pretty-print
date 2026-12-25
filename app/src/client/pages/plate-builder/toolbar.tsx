@@ -88,6 +88,8 @@ export function Toolbar({
   onRedo,
   arrange,
   status,
+  toolOff,
+  below,
 }: {
   /** Objects picked. */
   count: number;
@@ -104,6 +106,10 @@ export function Toolbar({
   arrange: ArrangeBar;
   /** The line under the buttons. */
   status: ReactNode;
+  /** Why a tool can't be used on this printer (Paint colour needs several nozzles), whatever is picked. */
+  toolOff?: (tool: Tool) => string | null;
+  /** Under the buttons: the colours loaded on the printer. */
+  below?: ReactNode;
 }) {
   // The tools work on one object at a time.
   const toolWhy = count === 0 ? "Pick an object first" : count > 1 ? "Pick just one object" : null;
@@ -112,12 +118,13 @@ export function Toolbar({
     <div className="@container border-b border-rule">
       <div role="toolbar" aria-label="Object tools" className="flex flex-wrap items-center gap-x-1 gap-y-1 px-2 py-1.5 sm:px-3">
         {TOOLS.map((t) => (
-          <BarButton key={t.tool} {...t} keys={t.shortcut} why={toolWhy} pressed={tool === t.tool} onClick={() => onTool(tool === t.tool ? null : t.tool)} />
+          <BarButton key={t.tool} {...t} keys={t.shortcut} why={toolOff?.(t.tool) ?? toolWhy} pressed={tool === t.tool} onClick={() => onTool(tool === t.tool ? null : t.tool)} />
         ))}
         <Divider />
         <BarButton {...CLONE} keys={CLONE.shortcut} why={needOne ?? cloneWhy} onClick={onClone} />
         <BarButton {...REMOVE} keys={REMOVE.shortcut} why={needOne} danger onClick={onRemove} />
       </div>
+      {below}
       <div className="flex items-center gap-x-1 border-t border-rule/60 px-2 py-1 sm:px-3">
         <p aria-live="polite" className="line-clamp-2 min-w-0 flex-1 px-1 text-[0.8rem] leading-snug text-quiet">
           {status}

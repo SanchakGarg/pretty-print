@@ -1,7 +1,7 @@
 import { BoxGeometry } from "three";
 import { describe, expect, it } from "vitest";
 
-import { addCopies, arranged, cloneCopies, collide, fromMatrix, keepOnBed, misfits, moveTo, placeAll, refit, removeCopies, rescale, settle as settleOn, setPaint, startLayout, takeOff, tidy, troubles, turn, whyNot, type Layout } from "@client/pages/plate-builder/layout";
+import { addCopies, arranged, cloneCopies, collide, fromMatrix, keepOnBed, mapPaint, misfits, moveTo, patchPaint, placeAll, refit, removeCopies, rescale, settle as settleOn, setPaint, startLayout, takeOff, tidy, troubles, turn, whyNot, type Layout } from "@client/pages/plate-builder/layout";
 import { boundsFrom } from "@shared/geometry/finish";
 import { matrixOf, rotatedBounds } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -131,6 +131,28 @@ describe("changing the plate", () => {
     expect(painted.paint.a).toBe(paint);
     expect(turn(painted, { "a#1": upended }, models, bed).paint.a).toBe(paint);
     expect(setPaint(painted, "nothing", paint)).toBe(painted);
+  });
+  it("clones and pastes copies in the part's colours: the paint is the part's, shared by every copy", () => {
+    const colour = { base: 2, slots: { "3": [4, 5] } };
+    const painted = setPaint(start(), "a", { enforce: [], block: [1], colour });
+    const cloned = cloneCopies(painted, [{ of: "a#1", n: 3 }], models, bed);
+    expect(cloned.copies.map((c) => c.id)).toContain("a#3");
+    expect(cloned.paint.a).toBe(painted.paint.a);
+    expect(placeAll(cloned, models).find((p) => p.copy.id === "a#3")!.pose.paint.colour).toEqual(colour);
+    // Paste (Ctrl+V) is a clone of what was copied, so it comes in the same colours.
+    const pasted = cloneCopies(cloned, [{ of: "a#3", n: 4 }], models, bed);
+    expect(placeAll(pasted, models).find((p) => p.copy.id === "a#4")!.pose.paint.colour).toEqual(colour);
+    // More copies of a part already on the plate keep its paint; a new part brings its own.
+    expect(addCopies(pasted, "a", [5]).paint.a).toBe(painted.paint.a);
+    expect(addCopies(pasted, "c", [1], { enforce: [], block: [], colour: { base: 1, slots: {} } }).paint.c!.colour).toEqual({ base: 1, slots: {} });
+  });
+  it("changes one kind of paint, keeping the other", () => {
+    const painted = setPaint(start(), "a", { enforce: [1], block: [], colour: { base: 2, slots: {} } });
+    expect(patchPaint(painted, "a", { colour: { base: 3, slots: { "1": [0] } } }).paint.a).toEqual({ enforce: [1], block: [], colour: { base: 3, slots: { "1": [0] } } });
+    expect(patchPaint(painted, "a", { enforce: [2], block: [3] }).paint.a!.colour).toEqual({ base: 2, slots: {} });
+    const plain = mapPaint(painted, (p) => (p.colour ? { enforce: p.enforce, block: p.block } : p));
+    expect(plain.paint.a).toEqual({ enforce: [1], block: [] });
+    expect(plain.paint.b).toBe(painted.paint.b);
   });
   it("clones a copy beside it, turned the same way, without moving anything", () => {
     const before = turn(moveTo(start(), "a#1", [100, 100]), { "a#1": upended }, models, bed);

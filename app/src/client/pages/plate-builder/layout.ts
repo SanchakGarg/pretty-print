@@ -3,18 +3,20 @@ import { ensureBvh } from "@shared/geometry/bvh";
 import { UNIT_SCALE, matrixOf, placeModel, quatFrom, rotatedBoundsCached, type PlacedTransform } from "@shared/geometry/placement";
 import type { PlateRect, PrinterBed } from "@shared/geometry/printers";
 import type { LoadedModel, Quat, Vec2, Vec3 } from "@shared/geometry/types";
-import { EMPTY_PAINT, type SupportPaint } from "@shared/geometry/paint";
+import { EMPTY_PAINT } from "@shared/geometry/paint";
+import type { PartPaint } from "@shared/api";
 import { Matrix4, Quaternion, Vector3 } from "three";
 
 /*
  * What is on one plate, without any drawing. Every copy has its own spot and
- * its own turn; the copies of a part share where supports are painted (the
- * server keeps one paint per part on a plate, on the model itself, so it
- * holds however each copy is turned).
+ * its own turn; the copies of a part share where supports and colours are
+ * painted (the server keeps one paint per part on a plate, on the model
+ * itself, so it holds however each copy is turned): a clone or a pasted copy
+ * comes in the same colours.
  */
 
 /** How one copy is drawn: its own turn and size, and its part's paint. */
-export type Pose = { rotation: Quat; scale: Vec3; paint: SupportPaint };
+export type Pose = { rotation: Quat; scale: Vec3; paint: PartPaint };
 /**
  * One physical copy on the bed. `n` is its copy number within the part (for
  * "copy 3"). `at` is the middle of its footprint, or null until a spot is
@@ -24,7 +26,7 @@ export type Pose = { rotation: Quat; scale: Vec3; paint: SupportPaint };
  */
 export type Copy = { id: string; partId: string; n: number; at: Vec2 | null; rotation: Quat; scale: Vec3; from?: number[] };
 /** `paint` is keyed by part, and has an entry for every part with a copy on the plate. */
-export type Layout = { paint: Record<string, SupportPaint>; copies: Copy[] };
+export type Layout = { paint: Record<string, PartPaint>; copies: Copy[] };
 
 export type Models = Record<string, LoadedModel | undefined>;
 export type Placed = { copy: Copy; model: LoadedModel; pose: Pose; transform: PlacedTransform };
@@ -34,7 +36,7 @@ const STRAIGHT: Quat = [0, 0, 0, 1];
 export const copyId = (partId: string, n: number) => `${partId}#${n}`;
 
 /** One entry per part: which copy numbers go on (or how many, numbered from 1), and optionally where they were. */
-export type StartPart = { id: string; copies: number | number[]; paint?: SupportPaint; matrices?: number[][] };
+export type StartPart = { id: string; copies: number | number[]; paint?: PartPaint; matrices?: number[][] };
 
 export function startLayout(parts: StartPart[]): Layout {
   const numbers = (p: StartPart) => (typeof p.copies === "number" ? Array.from({ length: p.copies }, (_, k) => k + 1) : p.copies);
@@ -47,7 +49,7 @@ export function startLayout(parts: StartPart[]): Layout {
 }
 
 /** More copies of a part, after the ones already there. They start straight; a part new to the plate starts unpainted. */
-export function addCopies(layout: Layout, partId: string, numbers: number[], paint: SupportPaint = EMPTY_PAINT): Layout {
+export function addCopies(layout: Layout, partId: string, numbers: number[], paint: PartPaint = EMPTY_PAINT): Layout {
   const have = new Set(layout.copies.map((c) => c.id));
   const more = numbers.filter((n) => !have.has(copyId(partId, n))).map((n): Copy => ({ id: copyId(partId, n), partId, n, at: null, rotation: STRAIGHT, scale: UNIT_SCALE }));
   if (more.length === 0) return layout;
@@ -63,8 +65,27 @@ export function removeCopies(layout: Layout, ids: ReadonlySet<string> | readonly
   return { paint: Object.fromEntries(Object.entries(layout.paint).filter(([id]) => left.has(id))), copies };
 }
 
-/** Where supports are painted on a part, for all its copies. */
-export const setPaint = (layout: Layout, partId: string, paint: SupportPaint): Layout => (layout.paint[partId] ? { ...layout, paint: { ...layout.paint, [partId]: paint } } : layout);
+/** What is painted on a part (supports and colour), for all its copies. */
+export const setPaint = (layout: Layout, partId: string, paint: PartPaint): Layout => (layout.paint[partId] ? { ...layout, paint: { ...layout.paint, [partId]: paint } } : layout);
+
+/** Change some of what is painted on a part (its supports, or its colour), keeping the rest. */
+export const patchPaint = (layout: Layout, partId: string, patch: Partial<PartPaint>): Layout => {
+  const now = layout.paint[partId];
+  return now ? setPaint(layout, partId, { ...now, ...patch }) : layout;
+};
+
+/** Change the paint of every part on the plate at once (a printer without colour drops it). Unchanged parts stay the same objects. */
+export function mapPaint(layout: Layout, step: (paint: PartPaint, partId: string) => PartPaint): Layout {
+  let changed = false;
+  const paint = Object.fromEntries(
+    Object.entries(layout.paint).map(([id, p]) => {
+      const next = step(p, id);
+      changed ||= next !== p;
+      return [id, next];
+    }),
+  );
+  return changed ? { ...layout, paint } : layout;
+}
 
 export const takeOff = (layout: Layout, partId: string): Layout => removeCopies(layout, layout.copies.filter((c) => c.partId === partId).map((c) => c.id));
 

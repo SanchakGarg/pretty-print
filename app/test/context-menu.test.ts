@@ -289,13 +289,18 @@ describe("the plate builder's menus", () => {
     const onTool = vi.fn();
     const onClone = vi.fn();
     const items = objectMenu(1, { ...act, tools: true, keys, onTool, onClone });
-    expect(labels(tidyMenu(items))).toEqual(["Lay on a face", "Rotate", "Scale", "Paint supports", "—", "Clone", "Remove"]);
+    expect(labels(tidyMenu(items))).toEqual(["Lay on a face", "Rotate", "Scale", "Paint supports", "Paint colour", "—", "Clone", "Remove"]);
     (find(items, "Lay on a face") as { onSelect: () => void }).onSelect();
     expect(onTool).toHaveBeenCalledWith("flat");
     (find(items, "Clone") as { onSelect: () => void }).onSelect();
     expect(onClone).toHaveBeenCalled();
     expect(find(items, "Rotate")).toMatchObject({ keys: "R" });
     expect(find(items, "Remove")).toMatchObject({ danger: true, keys: "Del" });
+  });
+  it("Paint colour says why it is off on a printer with one nozzle", () => {
+    const items = objectMenu(1, { ...act, tools: true, keys, toolWhy: (t) => (t === "colour" ? "Needs a printer with several nozzles or toolheads." : null) });
+    expect(find(items, "Paint colour")).toMatchObject({ keys: "K", disabled: "Needs a printer with several nozzles or toolheads." });
+    expect(find(items, "Paint supports")?.disabled).toBe(false);
   });
   it("Clone says why it is off", () => {
     expect(find(objectMenu(1, { ...act, tools: true, keys, cloneWhy: "This file was rejected." }), "Clone")?.disabled).toBe("This file was rejected.");

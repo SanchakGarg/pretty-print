@@ -15,6 +15,7 @@ import {
   useCreatePlates,
   useMe,
   usePrinters,
+  usePrintOptions,
   useRenamePlate,
   useSendPlate,
   useSlicePlate,
@@ -38,20 +39,25 @@ import { Page } from "@client/ui/shell";
 import { Card } from "@client/ui/surface";
 import { Tabs } from "@client/ui/tabs";
 import { useToast } from "@client/ui/toast";
-import { slicerName, type AfterSave, type ArrangeInput, type NewPlateInput, type PartView, type PlateDetail, type PrintOptions, type SendInput } from "@shared/api";
+import { slicerName, type AfterSave, type ArrangeInput, type ColourPaint, type NewPlateInput, type PartView, type PlateDetail, type PlateFilament, type PrintOptions, type SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
+import { COLOUR_PAINT_OFF } from "@shared/nozzles";
+import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
+import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
 import { DEFAULT_PLATE_NAME, PLATE_NAME_MAX, tidyPlateName } from "@shared/plate-name";
-import type { SupportPaint } from "@shared/geometry/paint";
+import { EMPTY_PAINT, type SupportPaint } from "@shared/geometry/paint";
 import { matrixOf } from "@shared/geometry/placement";
 import { plateReach } from "@shared/geometry/reach";
 import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
-import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices } from "./choices";
+import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
+import { ColourStrip } from "./colour-strip";
+import { canPaintColour, fromSpool, nearestSpool, packFilaments, rebind, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
-import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, misfits, moveTo, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Models, type StartPart } from "./layout";
+import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, mapPaint, misfits, moveTo, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
 import { ObjectList, type ObjectRow } from "./objects";
 import { Panel } from "./panel";
 import { Picker, type Offer, type Pick } from "./picker";
@@ -59,7 +65,7 @@ import { stepFor } from "./save-plan";
 import { PlateNews, SlicedPane, newsOf } from "./sliced-pane";
 import { Stage } from "./stage";
 import { Toolbar } from "./toolbar";
-import { toolForKey, toolInfo, type Tool } from "./tools";
+import { isPaintTool, toolForKey, toolInfo, type Tool } from "./tools";
 import { SendOptionsDialog, sliceAndSendWords, useSendWarning } from "../plate/send";
 import { cannotSend, printerProblem } from "../plate/words";
 import { SliceWord } from "../sliced/slicing-card";
@@ -67,7 +73,11 @@ import { SliceWord } from "../sliced/slicing-card";
 /** A part the builder can place, and the copy numbers it may use: waiting ones, plus the plate's own when editing. */
 export type Known = { part: PartView; jobTitle: string; tab: string; pool: number[] };
 
-export type TabStart = { key: string; material: string; colourName: string; colourHex: string; parts: StartPart[]; choices?: Choices };
+/**
+ * One plate to build. `merged`: every colour of its material shares it (a printer with several nozzles or
+ * toolheads), so it is named by its material alone. `filaments`: an edited plate's own.
+ */
+export type TabStart = { key: string; material: string; colourName: string; colourHex: string; parts: StartPart[]; choices?: Choices; merged?: boolean; filaments?: PlateFilament[] };
 
 export type Start = { plate?: PlateDetail; tabs: TabStart[]; known: Known[]; skipped: string[] };
 
@@ -111,7 +121,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const create = useCreatePlates();
   const update = useUpdatePlate();
 
-  const tabs = start.tabs;
+  // Plates can split once made: a plate of several colours moved to a one-nozzle printer becomes one per colour.
+  const [tabs, setTabs] = useState(start.tabs);
   const [tab, setTab] = useState(tabs[0]!.key);
   const here = tabs.find((t) => t.key === tab) ?? tabs[0]!;
   const [known, setKnown] = useState(() => new Map(start.known.map((k) => [k.part.id, k])));
@@ -182,13 +193,50 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   // Leaving straight after a change (Save goes to the plate's page) still remembers it.
   useEffect(() => () => unwritten.current?.(), []);
   const printerOf = (key: string) => options.find((p) => p.code === choices[key]?.printerCode) ?? options[0]!;
-  /** The models are drawn in the filament it will print with (see modelColour), not the colour the print asked for. */
+  /**
+   * The models are drawn in the filament it will print with, not the colour the print asked for: a colour
+   * picked in its settings, else the spool picked in the colour strip, else the loaded one its profile follows (modelColour).
+   */
   const colourOn = (key: string) => {
     const t = tabs.find((x) => x.key === key) ?? here;
     const c = choices[key];
-    return c ? modelColour(printerOf(key), c, colourOf(t.material, t.colourName)?.id ?? null, t.colourHex) : t.colourHex;
+    const picked = c?.spoolColourId && c.spoolColourId !== NO_COLOUR_SETTINGS ? hexOfColourId(c.spoolColourId) : null;
+    if (picked) return picked;
+    const first = filaments[key]?.[0];
+    if (first && spoolsHere(key).some((s) => fromSpool(first, s))) return first.colourHex;
+    return c ? modelColour(printerOf(key), c, colourOf(t.material, t.colourName)?.id ?? null, first?.colourHex ?? t.colourHex) : t.colourHex;
   };
   const bedOf = (key: string) => printerOf(key).bed;
+
+  /* ----- each tab's filaments: the spools loaded, and the colours the plate prints in ----- */
+
+  const printers = usePrinters();
+  const viewFor = (code: string) => printers.data?.find((p) => p.code === code);
+  // What is loaded changes while you build: the latest list, over the one the builder opened with.
+  const freshOptions = usePrintOptions().data;
+  const spoolsHere = (key: string): Spool[] => spoolsOf(freshOptions?.find((p) => p.code === printerOf(key).code) ?? printerOf(key));
+  /** Colour can be painted on this tab's plate: its printer has several nozzles or toolheads. */
+  const paintsColour = (key: string) => canPaintColour(printerOf(key), viewFor(printerOf(key).code));
+  // Where each plate starts: an edited one keeps its own; a new one takes the spools loaded nearest its parts' colours.
+  const [opening] = useState(() =>
+    Object.fromEntries(
+      tabs.map((t) => {
+        if (t.filaments?.length) return [t.key, { filaments: t.filaments, base: {} as Record<string, number> }];
+        const printer = printerOf(t.key);
+        const profile = choices[t.key]?.filamentPreset ?? "";
+        if (!canPaintColour(printer)) return [t.key, { filaments: [startOneFilament(printer, t.material, t.colourName, t.colourHex, profile)], base: {} as Record<string, number> }];
+        const asked = t.parts.flatMap((p) => {
+          const part = known.get(p.id)?.part;
+          return part ? [{ id: p.id, colourName: part.colourName, colourHex: part.colourHex }] : [];
+        });
+        return [t.key, startFilaments(printer, t.material, asked, profile)];
+      }),
+    ),
+  );
+  const [filaments, setFilaments] = useState<Record<string, PlateFilament[]>>(() => Object.fromEntries(Object.entries(opening).map(([key, o]) => [key, o.filaments])));
+  const setFilamentsOf = (key: string, list: PlateFilament[]) => setFilaments((all) => ({ ...all, [key]: list }));
+  /** The colour each slot is drawn in on this tab, slot 1 first; a one-colour plate's as its settings say (see drawColour). */
+  const slotColoursOf = (key: string) => (filaments[key] ?? []).map((f) => f.colourHex);
 
   /* ----- the models ----- */
 
@@ -205,7 +253,15 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /* ----- what is on each plate ----- */
 
-  const { layouts, change, replace, replaceAll, undo, redo, canUndo, canRedo, depth } = useHistory(() => Object.fromEntries(tabs.map((t) => [t.key, startLayout(t.parts)])));
+  const { layouts, change, replace, replaceAll, put, undo, redo, canUndo, canRedo, depth } = useHistory(() =>
+    Object.fromEntries(
+      tabs.map((t) => {
+        // Each part of a new plate starts on the slot of the spool nearest its colour.
+        const base = opening[t.key]?.base ?? {};
+        return [t.key, startLayout(t.parts.map((p) => (base[p.id] && !p.paint ? { ...p, paint: { ...EMPTY_PAINT, colour: { base: base[p.id]!, slots: {} } } } : p)))];
+      }),
+    ),
+  );
   // Spots for copies without one, once a tab's models have all loaded (or the one holding it up is removed).
   useEffect(() => replaceAll((l, key) => settle(l, models, bedOf(key))), [loaded, layouts, replaceAll]);
 
@@ -220,14 +276,14 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           return [t.key, { placed, trouble, reach, advice: whyNot(trouble, printerOf(t.key).name) }];
         }),
       ),
-    [layouts, loaded, choices],
+    [layouts, loaded, choices, tabs],
   );
 
   // What each tab's plate was when last saved, to tell when it has changed since (and its slice is out of date).
-  const [savedAs, setSavedAs] = useState<Record<string, { layout: (typeof layouts)[string]; choices: Choices }>>({});
+  const [savedAs, setSavedAs] = useState<Record<string, { layout: (typeof layouts)[string]; choices: Choices; filaments?: PlateFilament[] }>>({});
   const changedSince = (key: string) => {
     const was = savedAs[key];
-    return !was || was.layout !== layouts[key] || was.choices !== choices[key];
+    return !was || was.layout !== layouts[key] || was.choices !== choices[key] || (was.filaments !== undefined && was.filaments !== filaments[key]);
   };
   // Editing: the plate as it arrived counts as saved, once its models have loaded and settled into place.
   useEffect(() => {
@@ -235,13 +291,15 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const key = tabs[0]!.key;
     const l = layouts[key]!;
     if (savedAs[key] || l.copies.some((c) => !models[c.partId]) || settle(l, models, bedOf(key)) !== l) return;
-    setSavedAs((all) => ({ ...all, [key]: { layout: l, choices: choices[key]! } }));
+    setSavedAs((all) => ({ ...all, [key]: { layout: l, choices: choices[key]!, filaments: filaments[key] } }));
   }, [layouts, loaded]);
 
   const layout = layouts[tab]!;
   const { placed, trouble, advice } = checks[tab]!;
   const bed = bedOf(tab);
   const printer = printerOf(tab);
+  // Several nozzles or toolheads: one plate holds several colours, and colour can be painted on.
+  const colourHere = paintsColour(tab);
   // The copies of the first part whose file would not open: the plate cannot be laid out round them.
   const unreadable = layout.copies.filter((c) => c.partId === layout.copies.find((x) => broken.has(x.partId))?.partId);
   const waitingHere = !unreadable.length && placed.length < layout.copies.length;
@@ -257,12 +315,58 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     if (picked.size !== 1) setTool(null);
   }, [picked.size]);
 
-  // Painting supports undoes only its own strokes: it remembers how far back the history went when it began.
+  // Painting undoes only its own strokes: it remembers how far back the history went when it began.
   const paintFrom = useRef(0);
   useEffect(() => {
-    if (tool === "paint") paintFrom.current = depth(tab);
+    if (isPaintTool(tool)) paintFrom.current = depth(tab);
+    // Painting colour starts with a brush of another colour than the object's own, if the plate has one.
+    if (tool === "colour") {
+      const partId = layout.copies.find((c) => picked.has(c.id))?.partId;
+      const base = (partId && layout.paint[partId]?.colour?.base) || 1;
+      const count = filaments[tab]?.length ?? 1;
+      setBrush(count > 1 ? (base === 1 ? 2 : 1) : base);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when painting starts
   }, [tool, tab]);
+
+  /* ----- colours: the strip under the tools ----- */
+
+  // The slot a left-drag paints, while painting colour.
+  const [brush, setBrush] = useState(1);
+  const brushName = (slot: number) => {
+    const f = filaments[tab]?.[slot - 1];
+    if (!f) return `Colour ${slot}`;
+    const spool = spoolsHere(tab).find((sp) => fromSpool(f, sp));
+    return `${f.material} · ${f.colourName}${spool ? ` (${spool.place})` : ""}`;
+  };
+  /** The parts of the objects picked. */
+  const pickedParts = () => [...new Set(layout.copies.filter((c) => picked.has(c.id)).map((c) => c.partId))];
+
+  /** A slot of the plate clicked in the strip: the brush's colour, or the picked objects' own. */
+  const applySlot = (slot: number) => {
+    if (tool === "colour") return setBrush(slot);
+    const parts = pickedParts();
+    if (parts.length === 0) return toast.note("Pick objects first, then click a colour for them.");
+    change(tab, (l) => parts.reduce((acc, id) => (acc.paint[id] ? setPaint(acc, id, withBase(acc.paint[id]!, slot)) : acc), l));
+    // Copies share their part's colours, picked or not.
+    const twins = layout.copies.filter((c) => parts.includes(c.partId) && !picked.has(c.id)).length;
+    if (twins) toast.note(`${twins === 1 ? "Another copy" : `${twins} other copies`} of ${parts.length === 1 ? "that part" : "those parts"} changed too: copies share their colours.`);
+  };
+
+  /** A loaded spool clicked in the strip. */
+  const pickSpool = (spool: Spool) => {
+    const loaded = freshOptions?.find((p) => p.code === printer.code) ?? printer;
+    if (!colourHere) {
+      // One nozzle: it is the plate's one filament, with the profile it matched.
+      setFilamentsOf(tab, [spoolFilament(loaded, spool, here.material)]);
+      const c = choices[tab]!;
+      setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: spoolProfile(loaded, spool, here.material), spoolColourId: null } }));
+      return;
+    }
+    const got = withSpool(filaments[tab] ?? [], loaded, spool, here.material);
+    if (got.filaments.length !== (filaments[tab] ?? []).length) setFilamentsOf(tab, got.filaments);
+    applySlot(got.slot);
+  };
 
   const pick = useCallback((id: string | null, adding = false) => {
     setSelected((before) => {
@@ -419,12 +523,79 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   const choose = (next: Choices) => {
     const now = choices[tab]!;
-    if (next.printerCode !== now.printerCode) {
-      const other = (options.find((p) => p.code === next.printerCode) ?? printer).bed;
-      replace(tab, (l) => refit(l, models, other));
-    }
     setChoices((all) => ({ ...all, [tab]: next }));
+    if (next.printerCode === now.printerCode) return;
+    const to = options.find((p) => p.code === next.printerCode) ?? printer;
+    replace(tab, (l) => refit(l, models, to.bed));
+    if (canPaintColour(to, viewFor(to.code))) setFilamentsOf(tab, rebind(filaments[tab] ?? [], freshOptions?.find((p) => p.code === to.code) ?? to));
+    else toOneColour(tab, to, next);
   };
+
+  /**
+   * A plate moved to a printer with one nozzle prints one colour: its colour paint goes, and a plate holding
+   * parts of several colours becomes one plate per colour, each on a tab of its own.
+   */
+  const toOneColour = (key: string, to: Printer, next: Choices, quiet = false) => {
+    const t = tabs.find((x) => x.key === key)!;
+    const l = layouts[key]!;
+    const painted = Object.values(l.paint).some((p) => p.colour && (p.colour.base !== 1 || Object.values(p.colour.slots).some((tris) => tris.length > 0)));
+    const plain = (layout: Layout) => mapPaint(layout, (p) => (p.colour ? { enforce: p.enforce, block: p.block } : p));
+    const loaded = freshOptions?.find((p) => p.code === to.code) ?? to;
+    const partIds = Object.keys(l.paint);
+    const groups = groupByFilament(partIds.flatMap((id) => {
+      const part = partOf(id);
+      return part ? [{ id, material: part.material, colourName: part.colourName, colourHex: part.colourHex }] : [];
+    }));
+    const one = (g: { material: string; colourName: string; colourHex?: string }) =>
+      startOneFilament(loaded, g.material, g.colourName, colourOf(g.material, g.colourName)?.hex ?? g.colourHex ?? t.colourHex, next.filamentPreset);
+    if (groups.length <= 1) {
+      const g = groups[0] ?? { material: t.material, colourName: t.colourName };
+      // Not a step to undo, like the bed changing with the printer.
+      replace(key, plain);
+      setTabs((all) => all.map((x) => (x.key === key ? { ...x, merged: false, colourName: g.colourName, colourHex: colourOf(g.material, g.colourName)?.hex ?? x.colourHex } : x)));
+      setFilamentsOf(key, [one(g)]);
+      if (painted && !quiet) toast.note(`The ${to.name} prints one colour per plate, so the colours painted on this plate were dropped.`);
+      return;
+    }
+    // The first colour stays on this tab; every other colour gets a plate of its own, its copies where they were.
+    const taken = new Set(tabs.map((x) => x.key));
+    const made = groups.map((g, i) => {
+      let newKey = i === 0 ? key : g.key;
+      for (let n = 2; i > 0 && taken.has(newKey); n += 1) newKey = `${g.key} (${n})`;
+      taken.add(newKey);
+      const ids = new Set(g.parts.map((p) => p.id));
+      const layout: Layout = plain({ paint: Object.fromEntries(Object.entries(l.paint).filter(([id]) => ids.has(id))), copies: l.copies.filter((c) => ids.has(c.partId)) });
+      return { key: newKey, group: g, layout, ids };
+    });
+    for (const m of made) put(m.key, m.layout);
+    setTabs((all) =>
+      all.flatMap((x) =>
+        x.key !== key
+          ? [x]
+          : made.map((m): TabStart => ({ key: m.key, material: m.group.material, colourName: m.group.colourName, colourHex: colourOf(m.group.material, m.group.colourName)?.hex ?? x.colourHex, parts: [], merged: false })),
+      ),
+    );
+    setFilaments((all) => ({ ...all, ...Object.fromEntries(made.map((m) => [m.key, [one(m.group)]])) }));
+    setChoices((all) => ({ ...all, ...Object.fromEntries(made.map((m) => [m.key, next])) }));
+    setNames((all) => ({ ...all, ...Object.fromEntries(made.slice(1).map((m) => [m.key, DEFAULT_PLATE_NAME])) }));
+    setKnown((before) => {
+      const out = new Map(before);
+      for (const m of made) for (const id of m.ids) {
+        const had = out.get(id);
+        if (had) out.set(id, { ...had, tab: m.key });
+      }
+      return out;
+    });
+    setSelected(new Set());
+    setTool(null);
+    if (!quiet) toast.note(`The ${to.name} prints one colour per plate, so this is ${groups.length} plates now, one per colour, each on its own tab.${painted ? " The colours painted on it were dropped." : ""}`);
+  };
+  // Parts of every colour were put on one plate for a printer with several nozzles, but this plate starts on
+  // one with a single nozzle after all (another fitted better): one plate per colour, as ever.
+  useEffect(() => {
+    for (const t of start.tabs) if (t.merged && !t.filaments?.length && !canPaintColour(printerOf(t.key))) toOneColour(t.key, printerOf(t.key), choices[t.key]!, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the builder opens
+  }, []);
 
   const onBuilder = useCallback(
     (partId: string) => new Set(Object.values(layouts).flatMap((l) => l.copies.filter((c) => c.partId === partId).map((c) => c.n))),
@@ -450,7 +621,22 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       }
       return next;
     });
-    change(tab, (l) => settle(picks.reduce((acc, p) => addCopies(acc, p.part.id, p.numbers), l), models, bed));
+    // On a plate of several colours, a part new to it starts on the spool nearest its colour.
+    let list = filaments[tab] ?? [];
+    const paintFor = new Map<string, typeof EMPTY_PAINT & { colour?: ColourPaint }>();
+    if (colourHere) {
+      const spools = spoolsHere(tab);
+      for (const p of picks) {
+        if (layout.paint[p.part.id]) continue;
+        const spool = nearestSpool(spools, here.material, p.part.colourHex);
+        if (!spool) continue;
+        const got = withSpool(list, printer, spool, here.material);
+        list = got.filaments;
+        paintFor.set(p.part.id, { ...EMPTY_PAINT, colour: { base: got.slot, slots: {} } });
+      }
+      if (list !== filaments[tab]) setFilamentsOf(tab, list);
+    }
+    change(tab, (l) => settle(picks.reduce((acc, p) => addCopies(acc, p.part.id, p.numbers, paintFor.get(p.part.id)), l), models, bed));
     const count = picks.reduce((sum, p) => sum + p.numbers.length, 0);
     toast.note(`${plural(count, "copy", "copies")} added to the plate.`);
   };
@@ -487,17 +673,17 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
     // Looking at the slice, there is nothing here to pick or move.
-    const painting = tool === "paint";
+    const painting = isPaintTool(tool);
     if (e.defaultPrevented || adding || viewOf(tab) !== "edit" || busyElsewhere(e.target, painting)) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
-    // Painting supports: undo and redo its strokes, Escape or P to leave; nothing else.
+    // Painting: undo and redo its strokes, Escape or its own key (P or K) to leave; nothing else.
     if (painting) {
       if (mod && key === "z" && !e.shiftKey) {
         if (depth(tab) > paintFrom.current) undo(tab);
       } else if (mod && ((key === "z" && e.shiftKey) || key === "y")) redo(tab);
       // P on a dropdown picks from it by its first letter; only Escape leaves from there.
-      else if (e.key === "Escape" || (!mod && !e.altKey && !e.shiftKey && key === "p" && !busyElsewhere(e.target))) setTool(null);
+      else if (e.key === "Escape" || (!mod && !e.altKey && !e.shiftKey && key === toolInfo(tool).shortcut.toLowerCase() && !busyElsewhere(e.target))) setTool(null);
       // The rest (delete, arrange, the other tools) waits until painting is done.
       else return;
       e.preventDefault();
@@ -530,7 +716,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       if (wanted === "clone") {
         if (!picked.size) return;
         askClone([...picked]);
-      } else if (picked.size === 1) setTool(tool === wanted ? null : wanted);
+      } else if (wanted === "colour" && !colourHere) toast.note(`Paint colour: ${COLOUR_PAINT_OFF}`);
+      else if (picked.size === 1) setTool(tool === wanted ? null : wanted);
       else return;
     }
     else return;
@@ -546,7 +733,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   const label = (key: string) => {
     const t = tabs.find((x) => x.key === key)!;
-    return `${t.material} · ${t.colourName}`;
+    return t.merged ? t.material : `${t.material} · ${t.colourName}`;
   };
   const filled = tabs.filter((t) => layouts[t.key]!.copies.length > 0);
   const several = tabs.length > 1;
@@ -586,13 +773,12 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         ? `${several ? "These plates are" : "This plate is"} with the printer now. Open ${several ? "their pages" : "its page"} to follow along.`
         : problemOf(open);
 
-  const printers = usePrinters();
-  const printerView = printers.data?.find((p) => p.code === printer.code);
+  const printerView = viewFor(printer.code);
   const locked = lockedOf(tab);
   const plate = plateOf(tab);
   const view = viewOf(tab);
-  // Painting supports takes over the bed; everything else waits.
-  const painting = tool === "paint" && view === "edit";
+  // Painting supports or colour takes over the bed; everything else waits.
+  const painting = isPaintTool(tool) && view === "edit";
   const sendReason = locked
     ? `It is with the ${plate?.printer.name ?? printer.name} now.`
     : plate?.sendQueued
@@ -609,20 +795,35 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const [asking, setAsking] = useState(false);
   const [sendFailed, setSendFailed] = useState<Error | null>(null);
 
+  /**
+   * What a tab's plate prints with, as saved: only the filaments some part uses, numbered from 1, and each
+   * part's paint to match. Slot 1 takes the profile and colour settings picked in the panel.
+   */
+  const packedOf = (key: string) => {
+    const t = tabs.find((x) => x.key === key)!;
+    const c = choices[key]!;
+    const list = filaments[key]?.length ? filaments[key]! : [startOneFilament(printerOf(key), t.material, t.colourName, t.colourHex, c.filamentPreset)];
+    const synced = list.map((f, i) => (i === 0 ? { ...f, profile: c.filamentPreset || f.profile, spoolColourId: c.spoolColourId ?? null } : f));
+    return packFilaments(synced, layouts[key]!.paint, paintsColour(key));
+  };
+
   const inputOf = (key: string): NewPlateInput => {
     const t = tabs.find((x) => x.key === key)!;
     const l = layouts[key]!;
     const c = choices[key]!;
     const { placed: items } = checks[key]!;
+    const packed = packedOf(key);
+    const first = packed.filaments[0]!;
     return {
       printerCode: c.printerCode,
       processPreset: c.processPreset,
-      filamentPreset: c.filamentPreset,
-      spoolColourId: c.spoolColourId ?? null,
+      filamentPreset: first.profile,
+      spoolColourId: first.spoolColourId ?? null,
       extruder: c.extruder,
       nozzle: c.nozzle,
       filament: t.material,
-      colourName: t.colourName,
+      colourName: first.colourName,
+      filaments: packed.filaments,
       bedType: c.bedType,
       settings: c.settings,
       notes: c.notes,
@@ -630,15 +831,18 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       parts: Object.keys(l.paint).map((partId) => {
         const mine = items.filter((p) => p.copy.partId === partId).map((p) => ({ n: p.copy.n, matrix: matrixOf(p.transform) }));
         const { ordered, extras } = orderCopies(mine, partOf(partId)?.quantity ?? Infinity);
-        return { partId, paint: l.paint[partId]!, matrices: ordered.map((c) => c.matrix), extras };
+        return { partId, paint: packed.paints[partId] ?? l.paint[partId]!, matrices: ordered.map((c) => c.matrix), extras };
       }),
     };
   };
 
   /** The plates list shows this drawing. The plate is made either way. */
   const keepPicture = (code: string, key: string) => {
-    const t = tabs.find((x) => x.key === key)!;
-    const items = checks[key]!.placed.map((p) => ({ model: p.model, colour: colourOn(key), matrix: matrixOf(p.transform) }));
+    const slots = paintsColour(key) ? slotColoursOf(key) : [];
+    const items = checks[key]!.placed.map((p) => {
+      const colour = p.pose.paint.colour;
+      return { model: p.model, colour: (colour && slots[colour.base - 1]) || colourOn(key), matrix: matrixOf(p.transform), ...(colour && slots.length ? { painted: { slots, colour } } : {}) };
+    });
     return Promise.all([
       drawPlate(printerOf(key).bed, items)
         .then((png) => savePlatePicture(code, png))
@@ -666,7 +870,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   async function act(list: string[], after: AfterSave, send?: SendInput): Promise<PlateDetail[]> {
     const steps = new Map(list.map((key) => [key, stepFor({ code: codes[key] ?? null, plate: plateOf(key) ?? null, changed: changedSince(key), name: names[key] ?? "" }, after)]));
     // As they are now: the layout and settings saved, and the name asked for.
-    const asked = new Map(list.map((key) => [key, { layout: layouts[key]!, choices: choices[key]!, name: names[key] ?? "" }]));
+    const asked = new Map(list.map((key) => [key, { layout: layouts[key]!, choices: choices[key]!, filaments: filaments[key], name: names[key] ?? "" }]));
     const body = (key: string): NewPlateInput => ({ ...inputOf(key), name: asked.get(key)!.name, after, send: after === "send" ? send : undefined });
     const out = new Map<string, PlateDetail>();
     const done = (key: string, plate: PlateDetail, wrote: boolean) => {
@@ -674,7 +878,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       setCodes((all) => ({ ...all, [key]: plate.code }));
       // The server may have numbered the name ("Untitled (2)"): show it, unless someone typed over it meanwhile.
       setNames((all) => (all[key] === asked.get(key)!.name ? { ...all, [key]: plate.name } : all));
-      if (wrote) setSavedAs((all) => ({ ...all, [key]: { layout: asked.get(key)!.layout, choices: asked.get(key)!.choices } }));
+      if (wrote) setSavedAs((all) => ({ ...all, [key]: { layout: asked.get(key)!.layout, choices: asked.get(key)!.choices, filaments: asked.get(key)!.filaments } }));
     };
     const saving = async <T,>(work: Promise<T>) => {
       try {
@@ -686,10 +890,14 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
     const fresh = list.filter((key) => steps.get(key)!.do === "create");
     if (fresh.length) {
-      const made = await saving(create.mutateAsync({ plates: fresh.map(body) }));
+      const bodies = fresh.map(body);
+      const made = await saving(create.mutateAsync({ plates: bodies }));
+      const claimed = new Set<string>();
       fresh.forEach((key, i) => {
-        const t = tabs.find((x) => x.key === key)!;
-        done(key, made.find((p) => p.filament === t.material && p.colourName === t.colourName) ?? made[i]!, true);
+        const b = bodies[i]!;
+        const plate = made.find((p) => !claimed.has(p.code) && p.filament === b.filament && p.colourName === b.colourName) ?? made[i]!;
+        claimed.add(plate.code);
+        done(key, plate, true);
       });
     }
     for (const key of list) {
@@ -809,7 +1017,11 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const chosenName = painting && picked.size === 1 ? nameOf([...picked][0]!) : null;
   const rows: ObjectRow[] = layout.copies.flatMap((c) => {
     const part = partOf(c.partId);
-    return part ? [{ id: c.id, name: part.modelName, partCode: part.code, n: c.n, wanted: part.quantity, material: part.material, colourName: part.colourName, colourHex: part.colourHex, thumb: thumbOf(part) }] : [];
+    // On a plate of several colours, the colour it prints in; else the one it asked for.
+    const base = colourHere ? filaments[tab]?.[(layout.paint[c.partId]?.colour?.base ?? 1) - 1] : undefined;
+    return part
+      ? [{ id: c.id, name: part.modelName, partCode: part.code, n: c.n, wanted: part.quantity, material: part.material, colourName: base?.colourName ?? part.colourName, colourHex: base?.colourHex ?? part.colourHex, thumb: thumbOf(part) }]
+      : [];
   });
   const draw = useCallback(
     (thumb: Thumbable) => {
@@ -825,6 +1037,21 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   ]);
   const copies = filled.reduce((sum, t) => sum + layouts[t.key]!.copies.length, 0);
 
+  /** Why a tool is off on this printer, whatever is picked: colour needs several nozzles or toolheads. */
+  const toolWhy = (t: Tool) => (t === "colour" && !colourHere ? COLOUR_PAINT_OFF : null);
+  const strip = (spoolsHere(tab).length > 0 || (colourHere && (filaments[tab]?.length ?? 0) > 1)) && (
+    <ColourStrip
+      spools={spoolsHere(tab)}
+      filaments={filaments[tab] ?? []}
+      material={here.material}
+      mode={!colourHere ? "one" : tool === "colour" ? "brush" : "colours"}
+      picked={pickedParts().map((id) => layout.paint[id]?.colour?.base ?? 1)}
+      pickedCount={picked.size}
+      brush={brush}
+      onSpool={pickSpool}
+      onSlot={(slot) => colourHere && applySlot(slot)}
+    />
+  );
   const cloneWhyOf = (copyIds: string[]) => {
     const plan = planClone(copyIds);
     return "why" in plan ? plan.why : null;
@@ -842,7 +1069,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   /** Right-click menus: on objects (on the bed or in the list), or on the empty bed (null). */
   const menuFor = (ids: string[] | null): MenuEntry[] =>
     ids
-      ? objectMenu(ids.length, { tools: view === "edit", keys: KEYS, onTool: setTool, onClone: () => askClone(ids), cloneWhy: cloneWhyOf(ids), onRemove: () => remove(ids) })
+      ? objectMenu(ids.length, { tools: view === "edit", keys: KEYS, onTool: setTool, onClone: () => askClone(ids), cloneWhy: cloneWhyOf(ids), onRemove: () => remove(ids), toolWhy })
       : bedMenu(
           {
             objects: layout.copies.length,
@@ -942,7 +1169,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             hint={codes[tab] ? <span className="font-mono text-[0.8rem] text-text">{codes[tab]}</span> : "It gets its code when you save it."}
             className="w-[min(20rem,100%)]"
           />
-          {!several && <FilamentChip material={here.material} colourName={here.colourName} colourHex={here.colourHex} />}
+          {!several && <FilamentChip material={here.material} colourName={here.merged ? null : (filaments[tab]?.[0]?.colourName ?? here.colourName)} colourHex={colourOn(tab)} />}
         </div>
         <div className="flex flex-col items-end gap-1 max-sm:items-start">
           <p role="status" className={`flex items-center gap-2 text-[0.9rem] font-semibold ${reason ? (reason === "Loading the models." ? "text-quiet" : "text-back-deep") : "text-done-deep"}`}>
@@ -966,7 +1193,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             onChange={switchTab}
             items={tabs.map((t) => ({
               value: t.key,
-              lead: <FilamentChip material={t.material} colourName={t.colourName} colourHex={t.colourHex} />,
+              lead: <FilamentChip material={t.material} colourName={t.merged ? null : t.colourName} colourHex={t.colourHex} />,
               label: (
                 <>
                   {checks[t.key]!.trouble.size > 0 && <PixelIcon name="warning" size={12} label="Needs attention" className="text-back" />}
@@ -1004,10 +1231,10 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             <span className="flex-1" />
           </div>
           {painting && chosenName && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-rule px-3 py-2">
-              <PixelIcon name="brush" size={20} />
+            <div className="@container flex flex-wrap items-center gap-2 border-b border-rule px-3 py-2">
+              <PixelIcon name={tool === "colour" ? "palette" : "brush"} size={20} />
               <p className="min-w-0 flex-1 truncate text-[0.92rem]">
-                Painting supports on <span className="font-semibold">{chosenName}</span>
+                {tool === "colour" ? "Painting colour on" : "Painting supports on"} <span className="font-semibold">{chosenName}</span>
               </p>
               <Button size="s" kind="ghost" icon="undo" disabled={depth(tab) <= paintFrom.current} onClick={() => depth(tab) > paintFrom.current && undo(tab)} title="Undo the last stroke (⌘Z or Ctrl Z)">
                 Undo
@@ -1015,6 +1242,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               <Button size="s" kind="ghost" icon="redo" disabled={!canRedo(tab)} onClick={() => redo(tab)} title="Redo (⇧⌘Z or Ctrl Shift Z)">
                 Redo
               </Button>
+              {tool === "colour" && strip && <div className="-mx-3 -mb-2 basis-full">{strip}</div>}
             </div>
           )}
           {view === "edit" && !painting && (
@@ -1031,6 +1259,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               onRedo={() => redo(tab)}
               arrange={{ off: arrangeOff, slicer: slicerName(printer.engine), turn: turnToFit, onTurn: rememberTurn, spacing, onSpacing: rememberSpacing, run: arrange }}
               status={barStatus}
+              toolOff={toolWhy}
+              below={strip || undefined}
             />
           )}
           {plate && news && <PlateNews plate={plate} news={news} />}
@@ -1077,6 +1307,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
                 trouble={trouble}
                 advice={advice}
                 colour={colourOn(tab)}
+                slotColours={colourHere ? slotColoursOf(tab) : undefined}
+                brush={{ slot: brush, name: brushName(brush) }}
                 nameOf={nameOf}
                 selected={picked}
                 onPick={pick}
@@ -1085,8 +1317,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
                 onMove={(id, at: Vec2, nudged) => change(tab, (l) => moveTo(l, id, at), nudged ? `nudge ${id}` : undefined)}
                 onTurn={(id, rotation: Quat) => change(tab, (l) => turn(l, { [id]: rotation }, models, bed))}
                 onScale={(id, scale: Vec3) => change(tab, (l) => rescale(l, { [id]: scale }, models, bed))}
+                onColour={(partId, colour: ColourPaint) => change(tab, (l) => patchPaint(l, partId, { colour }))}
                 onPaint={(partId, paint: SupportPaint) => {
-                  change(tab, (l) => setPaint(l, partId, paint));
+                  change(tab, (l) => patchPaint(l, partId, paint));
                   // Paint does nothing while supports are off.
                   const c = choices[tab]!;
                   if (paint.enforce.length && c.settings.support === "off") setChoices((all) => ({ ...all, [tab]: { ...c, settings: { ...c.settings, support: "painted" } } }));
@@ -1097,7 +1330,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           </div>
           {view === "edit" && (
             <p className="hidden border-t border-rule px-3 py-2 text-[0.8rem] text-quiet lg:block">
-              {painting
+              {painting && tool === "colour"
+                ? "Left-drag paints the colour picked above, right-drag takes it back to the object's own. Drag beside the object to turn it; scroll to zoom. Esc or Done when you're finished."
+                : painting
                 ? "Left-drag paints supports, right-drag removes them, Shift for keep-off. Drag beside the object to turn it; scroll to zoom. Esc or Done when you're finished."
                 : "Drag an object to move it, or pick it to use the tools. Drag the empty bed to look around; scroll to zoom."}
             </p>
@@ -1161,6 +1396,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         material={here.material}
         colourName={here.colourName}
         colourHex={here.colourHex}
+        anyColour={here.merged}
         known={offers}
         onBuilder={onBuilder}
         onAdd={add}
@@ -1179,6 +1415,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           filament: here.material,
           colourName: here.colourName,
           colourHex: here.colourHex,
+          filaments: packedOf(tab).filaments,
           extruder: choices[tab]!.extruder,
           nozzle: choices[tab]!.nozzle,
           reach: checks[tab]!.reach,

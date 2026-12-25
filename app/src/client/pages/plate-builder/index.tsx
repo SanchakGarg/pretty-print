@@ -3,17 +3,18 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { useHomes } from "@client/lib/home";
-import { keys, request, usePlate, usePrintOptions } from "@client/lib/api";
+import { keys, request, useMe, usePlate, usePrintOptions } from "@client/lib/api";
 import { Button, ButtonLink } from "@client/ui/button";
 import { EmptyState } from "@client/ui/scene";
 import { Page } from "@client/ui/shell";
 import { PLATE_LABEL } from "@client/ui/status";
 import type { JobView, PartView, PlateDetail, PrintOptions } from "@shared/api";
 import { colourOf } from "@shared/filaments";
-import { filamentKey, groupByFilament } from "@shared/progress";
+import { filamentKey } from "@shared/progress";
 
 import { Builder, type Known, type Start } from "./builder";
-import { choicesOf } from "./choices";
+import { choicesOf, loadRemembered, startChoices } from "./choices";
+import { canPaintColour, groupForPlates } from "./filaments";
 import { editNumbers, extraNumbers, waitingNumbers } from "./copies";
 import { canReprint } from "./offers";
 
@@ -90,6 +91,7 @@ function LoadNew({ wanted }: { wanted: string[] }) {
 /** As they were on arrival: slicing takes the copies out of the queue, and the page should not change under you. */
 function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[]; jobs: JobView[]; options: PrintOptions; live: Map<string, PartView>; onReload: () => void }) {
   const homes = useHomes();
+  const userId = useMe().data?.id;
   const [start] = useState((): Start | null => {
     const found = wanted.flatMap((code) => {
       const job = jobs.find((j) => j.parts.some((p) => p.code === code));
@@ -101,14 +103,19 @@ function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[];
       return [{ job, part, material: part.material, colourName: part.colourName, copies, pool }];
     });
     if (found.length === 0) return null;
-    const tabs = groupByFilament(found).map((g) => ({
+    // The printer the plates will most likely start on: with several nozzles or toolheads, every colour of a material shares one plate.
+    const first = startChoices(options, found[0]!.material, found.map(({ part, copies }) => ({ size: part.size ?? null, copies: copies.length })), loadRemembered(userId));
+    const printer = options.find((p) => p.code === first.printerCode);
+    const merged = Boolean(printer && canPaintColour(printer));
+    const tabs = groupForPlates(found, merged).map((g) => ({
       key: g.key,
       material: g.material,
       colourName: g.colourName,
       colourHex: colourOf(g.material, g.colourName)?.hex ?? g.parts[0]!.part.colourHex,
       parts: g.parts.map(({ part, copies }) => ({ id: part.id, copies })),
+      merged,
     }));
-    const known: Known[] = found.map(({ job, part, copies, pool }) => ({ part, jobTitle: job.title, tab: filamentKey(part), pool: [...new Set([...pool, ...copies])] }));
+    const known: Known[] = found.map(({ job, part, copies, pool }) => ({ part, jobTitle: job.title, tab: merged ? part.material : filamentKey(part), pool: [...new Set([...pool, ...copies])] }));
     return { tabs, known, skipped: wanted.filter((code) => !found.some((f) => f.part.code === code)) };
   });
 
@@ -184,7 +191,7 @@ function StartEdit({ plate, jobs, options, live, onReload }: { plate: PlateDetai
     });
     return {
       plate,
-      tabs: [{ key, material: plate.filament, colourName: plate.colourName, colourHex: plate.colourHex, parts, choices: choicesOf(plate) }],
+      tabs: [{ key, material: plate.filament, colourName: plate.colourName, colourHex: plate.colourHex, parts, choices: choicesOf(plate), filaments: plate.filaments, merged: plate.filaments.length > 1 }],
       known,
       skipped: [],
     };
