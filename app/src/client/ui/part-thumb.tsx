@@ -83,3 +83,46 @@ export function FilamentChip({ material, colourName, colourHex, className = "" }
     </span>
   );
 }
+
+type FilamentLike = { material: string; colourName: string; colourHex: string };
+
+/** "PLA · Black, White + PETG · Red": each material once, with its colours. */
+export function filamentsWords(list: readonly FilamentLike[]): string {
+  const groups = new Map<string, string[]>();
+  for (const f of list) {
+    const colours = groups.get(f.material) ?? [];
+    if (!colours.includes(f.colourName)) colours.push(f.colourName);
+    groups.set(f.material, colours);
+  }
+  return [...groups].map(([material, colours]) => `${material} · ${colours.join(", ")}`).join(" + ");
+}
+
+/**
+ * Every filament a plate prints with: one chip for one, or each colour's swatch overlapping with the
+ * materials and colours named, when it combines several (H2C and U1 plates).
+ */
+export function FilamentChips({ filaments, className = "" }: { filaments: readonly FilamentLike[]; className?: string }) {
+  if (filaments.length <= 1) {
+    const f = filaments[0];
+    return <FilamentChip material={f?.material ?? null} colourName={f?.colourName ?? null} colourHex={f?.colourHex ?? null} className={className} />;
+  }
+  const words = filamentsWords(filaments);
+  return (
+    <span title={words} aria-label={words} className={`inline-flex min-w-0 items-center gap-1.5 text-[0.88rem] ${className}`}>
+      <span aria-hidden className="flex flex-none items-center">
+        {filaments.map((f, i) => (
+          <Swatch key={i} hex={f.colourHex} size={12} className={i ? "-ml-1" : ""} />
+        ))}
+      </span>
+      <span aria-hidden className="truncate">
+        {[...new Map(filaments.map((f) => [f.material, f])).keys()].map((material, i) => (
+          <span key={material}>
+            {i > 0 && <span className="text-faint"> + </span>}
+            <span className="font-semibold">{material}</span>
+            <span className="text-quiet"> · {[...new Set(filaments.filter((f) => f.material === material).map((f) => f.colourName))].join(", ")}</span>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}

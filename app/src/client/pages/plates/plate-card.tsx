@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { PlateBadge } from "@client/ui/badge";
 import { IconButton } from "@client/ui/button";
 import { useContextMenu } from "@client/ui/context-menu";
-import { FilamentChip } from "@client/ui/part-thumb";
+import { FilamentChips } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { PercentBar } from "@client/ui/progress";
 import { Skeleton } from "@client/ui/surface";
@@ -117,11 +117,7 @@ export function PlateCard({
         </div>
 
         <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-rule/70 pt-3 text-[0.86rem] max-sm:gap-x-3 max-sm:pt-2.5">
-          <FilamentChip
-            material={plate.filament}
-            colourName={plate.colourName}
-            colourHex={plate.colourHex}
-          />
+          <FilamentChips filaments={plate.filaments} />
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <PixelIcon name="printer" size={12} className="text-quiet" />
             <span className="truncate font-semibold">{plate.printer.name}</span>

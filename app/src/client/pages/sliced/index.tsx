@@ -7,7 +7,7 @@ import { RequestError, keys, request, useSlicePlate, useSlicing } from "@client/
 import { PlateBadge } from "@client/ui/badge";
 import { Button, ButtonLink } from "@client/ui/button";
 import { cheerBuddy, sadBuddy } from "@client/ui/creature";
-import { FilamentChip } from "@client/ui/part-thumb";
+import { FilamentChips, filamentsWords } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { EmptyState } from "@client/ui/scene/empty-state";
 import { Page } from "@client/ui/shell";
@@ -260,7 +260,7 @@ function Result({ plate }: { plate: PlateDetail }) {
             fileKey={`${plate.revision}:${plate.slicedAt ?? ""}`}
             bed={plate.printer.bed}
             colourHex={colour}
-            filament={`${plate.filament}, ${plate.colourName}`}
+            filament={filamentsWords(plate.filaments)}
             seconds={plate.seconds}
             grams={plate.grams}
           />
@@ -338,7 +338,7 @@ function PlateLine({ plate }: { plate: PlateDetail }) {
       <span>
         {objects(plate.objectCount)} on the {plate.printer.name}
       </span>
-      <FilamentChip material={plate.filament} colourName={plate.colourName} colourHex={plate.colourHex} />
+      <FilamentChips filaments={plate.filaments} />
       {plate.seconds != null && plate.status !== "slicing" && (
         <span className="tnum inline-flex items-center gap-1 font-mono text-[0.82rem]">
           <PixelIcon name="clock" size={12} />

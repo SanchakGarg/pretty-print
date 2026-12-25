@@ -32,7 +32,7 @@ import { cheerBuddy, sadBuddy } from "@client/ui/creature";
 import { NumberField, TextField } from "@client/ui/fields";
 import type { MenuEntry } from "@client/ui/context-menu";
 import { Dialog } from "@client/ui/overlay";
-import { FilamentChip, type Thumbable } from "@client/ui/part-thumb";
+import { FilamentChip, FilamentChips, type Thumbable } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { EmptyState } from "@client/ui/scene";
 import { Page } from "@client/ui/shell";
@@ -853,6 +853,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
    * What a tab's plate prints with, as saved: only the filaments some part uses, numbered from 1, and each
    * part's paint to match. Slot 1 takes the profile and colour settings picked in the panel.
    */
+  /** The filaments a plate really prints with, as it would be saved: the ones its parts on the bed use. */
+  const usedFilaments = (key: string) => (layouts[key]!.copies.length ? packedOf(key).filaments : []);
   const packedOf = (key: string) => {
     const t = tabs.find((x) => x.key === key)!;
     const c = choices[key]!;
@@ -1258,7 +1260,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             hint={codes[tab] ? <span className="font-mono text-[0.8rem] text-text">{codes[tab]}</span> : "It gets its code when you save it."}
             className="w-[min(20rem,100%)]"
           />
-          {!several && <FilamentChip material={here.material} colourName={here.merged ? null : (filaments[tab]?.[0]?.colourName ?? here.colourName)} colourHex={colourOn(tab)} />}
+          {!several && (here.merged && usedFilaments(tab).length > 1 ? <FilamentChips filaments={usedFilaments(tab)} /> : <FilamentChip material={here.material} colourName={here.merged ? null : (filaments[tab]?.[0]?.colourName ?? here.colourName)} colourHex={colourOn(tab)} />)}
         </div>
         <div className="flex flex-col items-end gap-1 max-sm:items-start">
           <p role="status" className={`flex items-center gap-2 text-[0.9rem] font-semibold ${reason ? (reason === "Loading the models." ? "text-quiet" : "text-back-deep") : "text-done-deep"}`}>
@@ -1282,7 +1284,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             onChange={switchTab}
             items={tabs.map((t) => ({
               value: t.key,
-              lead: <FilamentChip material={t.material} colourName={t.merged ? null : t.colourName} colourHex={t.colourHex} />,
+              lead: t.merged && usedFilaments(t.key).length > 1 ? <FilamentChips filaments={usedFilaments(t.key)} /> : <FilamentChip material={t.material} colourName={t.merged ? null : t.colourName} colourHex={t.colourHex} />,
               label: (
                 <>
                   {checks[t.key]!.trouble.size > 0 && <PixelIcon name="warning" size={12} label="Needs attention" className="text-back" />}

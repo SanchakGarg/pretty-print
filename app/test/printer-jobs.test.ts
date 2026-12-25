@@ -19,6 +19,7 @@ const row: JobRow = {
   material: "PLA",
   colourName: "Black",
   colourHex: "#111111",
+  filaments: null,
   grams: 42,
   seconds: 3600,
   taskName: "P-ABCDE",
@@ -28,6 +29,19 @@ const row: JobRow = {
   finishedAt: new Date("2026-01-01T11:30:00Z"),
   objectCount: 3,
 };
+
+describe("a printer's job names its filaments", () => {
+  it("names the one in its columns on a plate from before", () => {
+    expect(toJobView(row).filaments).toEqual([{ material: "PLA", colourName: "Black", colourHex: "#111111" }]);
+  });
+  it("names every filament a combined plate prints with", () => {
+    const two = [
+      { material: "PLA", colourName: "Black", colourHex: "#111111", profile: "a", tray: null, extruder: 0 },
+      { material: "PETG", colourName: "Red", colourHex: "#cc0000", profile: "b", tray: null, extruder: 1 },
+    ];
+    expect(toJobView({ ...row, filaments: two }).filaments.map((f) => f.material)).toEqual(["PLA", "PETG"]);
+  });
+});
 
 describe("how a print ended", () => {
   it("is nothing while it is on the printer", () => {

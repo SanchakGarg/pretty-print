@@ -546,6 +546,8 @@ export type PrinterJobView = {
   filament: string;
   colourName: string;
   colourHex: string;
+  /** Every filament it prints with, slot 1 first: one on a one-colour plate, several when filaments are combined. */
+  filaments: Array<Pick<PlateFilament, "material" | "colourName" | "colourHex">>;
   grams: number | null;
   /** How long the slicer thinks it takes. */
   seconds: number | null;

@@ -8,7 +8,7 @@ import { keepPrinterPicture } from "@client/pages/plates/printer-picture";
 
 import { Badge } from "@client/ui/badge";
 import { Button } from "@client/ui/button";
-import { FilamentChip } from "@client/ui/part-thumb";
+import { FilamentChips } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { PercentBar } from "@client/ui/progress";
 import { Swatch } from "@client/ui/select";
@@ -71,7 +71,7 @@ function Who({ job }: { job: PrinterJobView }) {
 function Stats({ job, extra }: { job: PrinterJobView; extra?: string[] }) {
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.86rem] text-quiet">
-      <FilamentChip material={job.filament} colourName={job.colourName} colourHex={job.colourHex} />
+      <FilamentChips filaments={job.filaments} />
       {job.grams != null && <span className="font-mono">{formatGrams(job.grams)}</span>}
       <span>
         {job.objectCount} {job.objectCount === 1 ? "object" : "objects"}

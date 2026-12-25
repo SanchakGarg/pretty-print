@@ -1,5 +1,6 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { filamentsWords } from "@client/ui/part-thumb";
 import { useSliceDemo, useSlicing } from "@client/lib/api";
 import { Button } from "@client/ui/button";
 import { cheerBuddy, sadBuddy } from "@client/ui/creature";
@@ -88,7 +89,7 @@ export function PlateStage({ plate }: { plate: PlateDetail }) {
                 fileKey={`${plate.revision}:${plate.slicedAt ?? ""}`}
                 bed={plate.printer.bed}
                 colourHex={colour}
-                filament={`${plate.filament}, ${plate.colourName}`}
+                filament={filamentsWords(plate.filaments)}
                 seconds={plate.seconds}
                 grams={plate.grams}
                 compact

@@ -44,6 +44,7 @@ export type JobRow = Pick<
   | "material"
   | "colourName"
   | "colourHex"
+  | "filaments"
   | "grams"
   | "seconds"
   | "taskName"
@@ -69,6 +70,8 @@ export function toJobView(row: JobRow): PrinterJobView {
     filament: row.material,
     colourName: row.colourName,
     colourHex: row.colourHex,
+    // Every filament it prints with (several on H2C and U1 plates); plates from before name one, in the columns above.
+    filaments: (row.filaments?.length ? row.filaments : [{ material: row.material, colourName: row.colourName, colourHex: row.colourHex }]).map((f) => ({ material: f.material, colourName: f.colourName, colourHex: f.colourHex })),
     grams: row.grams,
     seconds: row.seconds,
     taskName: row.taskName,
@@ -98,6 +101,7 @@ export async function printerJobs(printerIds?: string[]): Promise<Map<string, Pr
       material: plates.material,
       colourName: plates.colourName,
       colourHex: plates.colourHex,
+      filaments: plates.filaments,
       grams: plates.grams,
       seconds: plates.seconds,
       taskName: plates.taskName,

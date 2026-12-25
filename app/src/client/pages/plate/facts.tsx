@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { plateFileUrl } from "@client/lib/api";
 import { Creature } from "@client/ui/creature";
-import { FilamentChip } from "@client/ui/part-thumb";
+import { FilamentChips } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { Card, Fact } from "@client/ui/surface";
 import type { PlateDetail } from "@shared/api";
@@ -23,9 +23,9 @@ export function PlateFacts({ plate }: { plate: PlateDetail }) {
 
   const facts: Array<[string, ReactNode]> = [
     ["Printer", plate.printer.name],
-    ["Filament", <FilamentChip material={plate.filament} colourName={plate.colourName} colourHex={plate.colourHex} className="!text-[0.94rem]" />],
+    [plate.filaments.length > 1 ? "Filaments" : "Filament", <FilamentChips filaments={plate.filaments} className="!text-[0.94rem]" />],
     ["Quality", tidyPreset(plate.processPreset)],
-    ["Filament profile", tidyPreset(plate.filamentPreset)],
+    [plate.filaments.length > 1 ? "Filament profiles" : "Filament profile", [...new Set(plate.filaments.map((f) => tidyPreset(f.profile)))].join(", ") || tidyPreset(plate.filamentPreset)],
     ["Bed", plate.bedType],
   ];
   if (plate.grams != null) facts.push(["Weight", mono(formatGrams(plate.grams))]);

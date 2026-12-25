@@ -43,8 +43,8 @@ function asCode(value: string) {
 
 /** A plate that fits the menus and the search: its name or code, or a part code, print title or owner on it. */
 export function plateMatches(plate: PlateView, f: PlateFilters): boolean {
-  if (f.material && plate.filament !== f.material) return false;
-  if (f.colour && plate.colourName.toLowerCase() !== f.colour.toLowerCase()) return false;
+  // Any of its filaments: a plate combining PLA and PETG shows under both. Material and colour on the same one.
+  if ((f.material || f.colour) && !filamentsOf(plate).some((x) => (!f.material || x.material === f.material) && (!f.colour || x.colourName.toLowerCase() === f.colour.toLowerCase()))) return false;
   if (f.printer && plate.printer.code !== f.printer) return false;
   const words = f.q.trim().toLowerCase();
   if (!words) return true;
@@ -52,6 +52,9 @@ export function plateMatches(plate: PlateView, f: PlateFilters): boolean {
   if (plate.code.includes(code) || plate.items.some((i) => i.partCode.includes(code))) return true;
   return [plate.name, ...plate.items.flatMap((i) => [i.jobTitle, i.owner.name])].some((t) => t.toLowerCase().includes(words));
 }
+
+/** Every filament a plate prints with; the one its columns name when the list is missing. */
+const filamentsOf = (plate: PlateView) => (plate.filaments?.length ? plate.filaments : [{ material: plate.filament, colourName: plate.colourName, colourHex: plate.colourHex }]);
 
 export type Choice = { value: string; label: string; hex?: string };
 
@@ -67,8 +70,10 @@ export function choicesFrom(plates: readonly PlateView[], chosen: Omit<PlateFilt
   const colours = new Map<string, Choice>();
   const printers = new Map<string, Choice>();
   for (const p of plates) {
-    materials.set(p.filament, { value: p.filament, label: filamentById(p.filament)?.label ?? p.filament });
-    if (!chosen.material || p.filament === chosen.material) colours.set(p.colourName.toLowerCase(), { value: p.colourName, label: p.colourName, hex: p.colourHex });
+    for (const x of filamentsOf(p)) {
+      materials.set(x.material, { value: x.material, label: filamentById(x.material)?.label ?? x.material });
+      if (!chosen.material || x.material === chosen.material) colours.set(x.colourName.toLowerCase(), { value: x.colourName, label: x.colourName, hex: x.colourHex });
+    }
     printers.set(p.printer.code, { value: p.printer.code, label: p.printer.name });
   }
   if (chosen.material && !materials.has(chosen.material)) materials.set(chosen.material, { value: chosen.material, label: filamentById(chosen.material)?.label ?? chosen.material });
