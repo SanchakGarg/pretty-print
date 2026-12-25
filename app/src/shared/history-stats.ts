@@ -3,6 +3,7 @@
  * (routes/history.ts) and its tests. Days and hours are the makerspace's own,
  * in MAKERSPACE_ZONE, so a print started at 1 am counts on the day people saw it.
  */
+import { COLOUR_FAMILIES, familyOf, type ColourFamily } from "./colour-family";
 import { RUN_STATUSES, type RunFilament, type RunStatus } from "./history";
 
 /** The makerspace's time zone: days, weeks and hours of the stats are counted here. */
@@ -70,19 +71,68 @@ export function fillBuckets(rows: Array<{ start: string; status: RunStatus; n: n
   return out;
 }
 
+type RunGrams = { filaments: RunFilament[]; gramsUsed: number | null; gramsEstimated: number | null };
+
 /**
  * A run's grams, split over its filaments: by each filament's own grams when
  * every one has them, evenly otherwise. Total is grams used when known, else
- * the estimate. A filament with no type counts as "Unknown".
+ * the estimate. Null when no grams are known.
  */
-export function gramsByType(run: { filaments: RunFilament[]; gramsUsed: number | null; gramsEstimated: number | null }): Array<{ type: string; grams: number }> {
+export function gramsByFilament(run: RunGrams): { total: number; shares: Array<{ filament: RunFilament; grams: number }> } | null {
   const own = run.filaments.map((f) => f.grams);
   const ownSum = own.every((g) => g != null && g >= 0) ? own.reduce<number>((a, g) => a + g!, 0) : 0;
   const total = run.gramsUsed ?? run.gramsEstimated ?? (ownSum > 0 ? ownSum : null);
-  if (total == null || total <= 0) return [];
-  if (!run.filaments.length) return [{ type: "Unknown", grams: total }];
-  return run.filaments.map((f) => ({
-    type: f.type?.trim() || "Unknown",
-    grams: ownSum > 0 ? (total * f.grams!) / ownSum : total / run.filaments.length,
+  if (total == null || total <= 0) return null;
+  return {
+    total,
+    shares: run.filaments.map((filament, i) => ({
+      filament,
+      grams: ownSum > 0 ? (total * own[i]!) / ownSum : total / run.filaments.length,
+    })),
+  };
+}
+
+/** A run's grams by filament type. A filament with no type counts as "Unknown". */
+export function gramsByType(run: RunGrams): Array<{ type: string; grams: number }> {
+  const split = gramsByFilament(run);
+  if (!split) return [];
+  if (!split.shares.length) return [{ type: "Unknown", grams: split.total }];
+  return split.shares.map(({ filament, grams }) => ({
+    type: filament.type?.trim() || "Unknown",
+    grams,
   }));
+}
+
+const HEX6 = /^#[0-9a-f]{6}$/i;
+export type ColourGrams = { family: ColourFamily | null; hex: string | null; grams: number };
+
+/**
+ * A run's grams by colour family, one entry per family. `hex` is the
+ * heaviest exact colour in that family, for showing a swatch. Filaments
+ * with no colour, or one that fits no family, count as `family: null`.
+ */
+export function gramsByColour(run: RunGrams): ColourGrams[] {
+  const split = gramsByFilament(run);
+  if (!split) return [];
+  if (!split.shares.length) return [{ family: null, hex: null, grams: split.total }];
+  const by = new Map<string, { family: ColourFamily | null; grams: number; hex: string | null; hexGrams: number }>();
+  for (const { filament, grams } of split.shares) {
+    const raw = typeof filament.colourHex === "string" ? filament.colourHex.trim() : null;
+    const hex = raw && HEX6.test(raw) ? raw.toLowerCase() : null;
+    const family = familyOf(hex);
+    const key = family ?? "unknown";
+    const cur = by.get(key) ?? { family, grams: 0, hex: null, hexGrams: -1 };
+    cur.grams += grams;
+    if (hex && grams > cur.hexGrams) {
+      cur.hex = hex;
+      cur.hexGrams = grams;
+    }
+    by.set(key, cur);
+  }
+  return [...by.values()].map(({ family, hex, grams }) => ({ family, hex, grams }));
+}
+
+/** The label of a colour family, or "Unknown" for no family. */
+export function colourFamilyName(family: ColourFamily | null): string {
+  return family ? (COLOUR_FAMILIES.find((f) => f.id === family)?.label ?? family) : "Unknown";
 }

@@ -6,6 +6,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { CloudSignInState, HistoryPage, HistoryQuery, HistoryStats, HistoryStatsQuery, ImportInfo, ImportResult, RunDetail } from "@shared/history";
+import type { WrappedYear } from "@shared/wrapped";
 
 import { request } from "./api";
 
@@ -15,6 +16,7 @@ export const historyKeys = {
   run: (id: string) => ["history", "one", id] as const,
   stats: (query: HistoryStatsQuery) => ["history", "stats", query] as const,
   importInfo: (printer: string) => ["history", "import", printer] as const,
+  wrapped: (year: number | null) => ["history", "wrapped", year] as const,
 };
 
 /** "?a=1&b=x" from the values that are set, or "". */
@@ -47,6 +49,14 @@ export const useHistoryStats = (query: HistoryStatsQuery, enabled = true) =>
     queryKey: historyKeys.stats(query),
     queryFn: ({ signal }) => request<HistoryStats>(`/history/stats${search(query)}`, { signal }),
     placeholderData: keepPreviousData,
+    enabled,
+  });
+
+/** The year in review: every printer's year rolled up. Under "history", so live print updates refresh it. `year` null asks for the current year. */
+export const useWrapped = (year: number | null = null, enabled = true) =>
+  useQuery({
+    queryKey: historyKeys.wrapped(year),
+    queryFn: ({ signal }) => request<WrappedYear>(`/wrapped${year != null ? `?year=${year}` : ""}`, { signal }),
     enabled,
   });
 
