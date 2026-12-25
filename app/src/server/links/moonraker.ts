@@ -9,6 +9,7 @@ import type {
 
 import type { Link } from "./types";
 import { blankState, jobName } from "./types";
+import { knownFamily } from "@shared/tray-match";
 
 /**
  * A Klipper printer through Moonraker: a websocket (JSON-RPC) for what it is
@@ -110,6 +111,19 @@ function extruderIndexes(status: Json) {
   return out.sort((a, b) => a - b);
 }
 
+/**
+ * The material and its sub-type together: "PLA" + "SnapSpeed" is "PLA SnapSpeed",
+ * "PLA" + "Silk" is "PLA Silk". The sub-type alone ("SnapSpeed") names no
+ * material, so the app could not tell the spool is PLA. A sub-type that is a
+ * material itself ("PLA" + "PLA-CF") stands alone.
+ */
+export function withSubType(type: string | null, sub: string | null): string | null {
+  if (!type) return null;
+  if (!sub || sub.toUpperCase() === type.toUpperCase()) return type;
+  if (knownFamily(sub)) return sub;
+  return `${type} ${sub}`;
+}
+
 /** "#RRGGBB" from a Snapmaker "RRGGBBAA" string. */
 const rgbaColour = (v: unknown) => colourOf(typeof v === "string" ? v : null);
 
@@ -133,7 +147,7 @@ function filamentOf(status: Json, index: number): ToolheadReading["filament"] {
       const colour = rgbaColour(cfg.filament_color_rgba?.[index]);
       if (type || colour)
         return {
-          type: type ? (sub && sub !== type ? sub : type) : null,
+          type: withSubType(type, sub),
           colour,
           name: vendor,
         };

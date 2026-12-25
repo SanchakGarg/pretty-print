@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { moonrakerState, toolheadGcode } from "../src/server/links/moonraker";
+import { moonrakerState, toolheadGcode, withSubType } from "../src/server/links/moonraker";
+import { knownFamily } from "../src/shared/tray-match";
 
 const idle = {
   print_stats: { state: "standby", filename: "" },
@@ -153,6 +154,22 @@ describe("moonrakerState", () => {
     },
     filament_detect: { info: [{ VENDOR: "NONE", MAIN_TYPE: "NONE" }] },
   };
+
+  it("keeps the material when a U1 spool has a sub-type, so SnapSpeed PLA is still PLA", () => {
+    expect(withSubType("PLA", "SnapSpeed")).toBe("PLA SnapSpeed");
+    expect(knownFamily(withSubType("PLA", "SnapSpeed"))).toBe("PLA");
+    expect(withSubType("PLA", "Silk")).toBe("PLA Silk");
+    expect(withSubType("PLA", "")).toBe("PLA");
+    expect(withSubType("PLA", null)).toBe("PLA");
+    expect(withSubType("PLA", "pla")).toBe("PLA");
+    expect(withSubType("PLA", "PLA-CF")).toBe("PLA-CF");
+    expect(withSubType(null, "SnapSpeed")).toBeNull();
+    const t = moonrakerState({
+      ...u1,
+      print_task_config: { ...u1.print_task_config, filament_vendor: ["Snapmaker", "Generic", "Snapmaker", "Generic"], filament_sub_type: ["SnapSpeed", "", "", "Silk"] },
+    }).toolheads!;
+    expect(t[0]!.filament).toMatchObject({ type: "PLA SnapSpeed", name: "Snapmaker" });
+  });
 
   it("reads a Snapmaker U1's toolheads from print_task_config, the feed channels and the motion sensors", () => {
     const t = moonrakerState(u1).toolheads!;
