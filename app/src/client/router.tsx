@@ -109,7 +109,6 @@ const Sliced = lazy(() => import("@client/pages/sliced"));
 const Printers = lazy(() => import("@client/pages/printers"));
 const PrinterPage = lazy(() => import("@client/pages/printer"));
 const History = lazy(() => import("@client/pages/history"));
-const Wrapped = lazy(() => import("@client/pages/wrapped"));
 const Settings = lazy(() => import("@client/pages/settings"));
 const Kit = lazy(() => import("@client/pages/kit"));
 
@@ -137,7 +136,6 @@ export const router = createBrowserRouter([
               { path: "/printers/:code", element: <PrinterPage /> },
               { path: "/printers/settings", element: <Settings /> },
               { path: "/history", element: <History /> },
-              { path: "/wrapped", element: <Wrapped /> },
             ],
           },
           { path: "*", element: <Lost /> },

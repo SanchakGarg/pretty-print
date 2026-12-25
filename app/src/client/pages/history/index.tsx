@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import type { RunView } from "@shared/history";
-import { dayIn } from "@shared/history-stats";
 import { useHistory } from "@client/lib/history";
-import { Button, ButtonLink } from "@client/ui/button";
+import { Button } from "@client/ui/button";
 import { DataTable } from "@client/ui/data-table";
 import { EmptyState } from "@client/ui/scene";
 import { Page } from "@client/ui/shell";
@@ -93,17 +92,7 @@ export default function History() {
   );
 
   return (
-    <Page
-      title="History"
-      lead="Every print on every printer, from the portal or started on the printer."
-      scene="prints"
-      wide
-      actions={
-        <ButtonLink to="/wrapped" kind="main" icon="sparkle">
-          Wrapped {dayIn(new Date()).slice(0, 4)}
-        </ButtonLink>
-      }
-    >
+    <Page title="History" lead="Every print on every printer, from the portal or started on the printer." scene="prints" wide>
       {!(history.error && !history.data) && <HistoryStatsSection query={statsQuery} />}
 
       {/* A clear break between the charts and the list, then search and filters right above the table (they still shape the stats too). */}

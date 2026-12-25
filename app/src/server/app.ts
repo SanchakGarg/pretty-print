@@ -22,7 +22,6 @@ import { queueRoutes } from "@server/routes/queue";
 import { accountRoutes, meRoutes, sessionRoutes } from "@server/routes/session";
 import { oidcRoutes } from "@server/routes/sign-in-oidc";
 import { uploadRoutes } from "@server/routes/uploads";
-import { wrappedRoutes } from "@server/routes/wrapped";
 import { sameOriginOnly } from "@server/security/csrf";
 import { isHttps } from "@server/security/proxy";
 import { rateLimit, sweepEvery } from "@server/security/rate-limit";
@@ -71,7 +70,6 @@ const api = new Hono()
   .route("/plates", plateRoutes)
   .route("/printers", printerRoutes)
   .route("/history", historyRoutes)
-  .route("/wrapped", wrappedRoutes)
 
   /**
    * Live updates: one "changed" event naming the topic each time something
