@@ -294,7 +294,7 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
       </Section>
 
       {colourSlots && colourSlots.length > 1 && (
-        <Section tone="colours" title="Several colours">
+        <Section tone="colours" title="Multi-colour">
           <ColourSettings s={s} setting={setting} slots={colourSlots} tower={tower} />
         </Section>
       )}

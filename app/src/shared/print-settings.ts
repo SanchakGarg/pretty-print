@@ -36,9 +36,9 @@ export const BRIM_MODES = [
 ] as const;
 
 export const SCARF_MODES = [
-  { value: "none", label: "Off", hint: "A plain seam where each wall starts." },
-  { value: "external", label: "Outer walls", hint: "The outer wall's seam ramps in, so it hardly shows." },
-  { value: "all", label: "All walls", hint: "Every wall's seam ramps in." },
+  { value: "none", label: "Off", hint: "Standard seam at each wall start." },
+  { value: "external", label: "Outer walls", hint: "Ramps the outer-wall seam to make it less visible." },
+  { value: "all", label: "All walls", hint: "Ramps the seam on every wall." },
 ] as const;
 
 /** What each part of a print can be printed in, on a plate of several colours: its key in the slicer. */
@@ -47,7 +47,7 @@ export const FEATURE_FILAMENTS = [
   { key: "infill", slicer: "sparse_infill_filament", label: "Infill" },
   { key: "solidInfill", slicer: "solid_infill_filament", label: "Solid infill" },
   { key: "support", slicer: "support_filament", label: "Supports" },
-  { key: "supportInterface", slicer: "support_interface_filament", label: "Support tops" },
+  { key: "supportInterface", slicer: "support_interface_filament", label: "Support interface" },
   { key: "primeTower", slicer: "wipe_tower_filament", label: "Prime tower" },
 ] as const;
 export type FeatureFilament = (typeof FEATURE_FILAMENTS)[number]["key"];
