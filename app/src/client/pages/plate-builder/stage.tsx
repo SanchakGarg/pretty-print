@@ -25,6 +25,14 @@ const SIZE = { min: 0.5, max: 20, step: 0.5, start: 4 };
 const BEND = { min: 0, max: 90, step: 5, start: 30 };
 const bendWord = (deg: number) => (deg < 10 ? "Flat face" : deg < 25 ? "Gentle" : deg < 50 ? "Medium" : "Curvy");
 
+/** What a one-finger drag or a left-drag paints. The right button always removes and Shift always keeps off, whatever is picked. */
+type Brush = "add" | "remove" | "block";
+const BRUSHES: { brush: Brush; label: string; colour: string; value: number }[] = [
+  { brush: "add", label: "Add", colour: "#00c2a0", value: PAINT_ENFORCE },
+  { brush: "remove", label: "Remove", colour: "#ffffff", value: PAINT_NONE },
+  { brush: "block", label: "Keep off", colour: "#ff3d7f", value: PAINT_BLOCK },
+];
+
 const PAINT_TOOLS: { shape: PaintShape; label: string; icon: "paint-circle" | "paint-sphere" | "paint-fill"; key: string; hint: string }[] = [
   { shape: "circle", label: "Circle", icon: "paint-circle", key: "1", hint: "Paints the side you see" },
   { shape: "sphere", label: "Sphere", icon: "paint-sphere", key: "2", hint: "Paints right through, back sides too" },
@@ -70,6 +78,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const [angle, setAngle] = useState<number | null>(null);
   const [size, setSize] = useState(SIZE.start);
   const [shape, setShape] = useState<PaintShape>("circle");
+  const [brush, setBrush] = useState<Brush>("add");
   const [bend, setBend] = useState(BEND.start);
   // While painting: 1, 2, 3 pick the tool; [ and ] make the brush (or the bend) smaller or bigger.
   useEffect(() => {
@@ -223,6 +232,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             wrong={painting ? NO_TROUBLE : wrong}
             tool={tool}
             radius={size}
+            brush={brush}
             shape={shape}
             fillAngle={bend}
             pivot={pivot}
@@ -264,6 +274,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
           onSize={setSize}
           bend={bend}
           onBend={setBend}
+          brush={brush}
+          onBrush={setBrush}
           onDone={() => onTool(null)}
         />
       )}
@@ -296,7 +308,11 @@ const Dab = ({ colour, size = 12 }: { colour: string; size?: number }) => (
   </span>
 );
 
-/** The paint tools, in the bed's top-left corner: three tool buttons, a slider, and what each mouse button does. */
+/**
+ * The paint tools, in the bed's top-left corner: three tool buttons, what a
+ * drag paints, a slider, and what each mouse button does. On a phone it is a
+ * short strip along the bottom instead, so the object stays in sight.
+ */
 function PaintPanel({
   shape,
   onShape,
@@ -304,6 +320,8 @@ function PaintPanel({
   onSize,
   bend,
   onBend,
+  brush,
+  onBrush,
   onDone,
 }: {
   shape: PaintShape;
@@ -312,6 +330,8 @@ function PaintPanel({
   onSize: (mm: number) => void;
   bend: number;
   onBend: (deg: number) => void;
+  brush: Brush;
+  onBrush: (brush: Brush) => void;
   onDone: () => void;
 }) {
   const fill = shape === "fill";
@@ -319,8 +339,9 @@ function PaintPanel({
     ? { label: "Bend", value: bend, ...BEND, shown: `${bendWord(bend)} · ${bend}°`, onChange: onBend, hint: "How far a fill may turn from one face to the next" }
     : { label: "Size", value: size, ...SIZE, shown: `${size} mm`, onChange: onSize, hint: "The brush's radius" };
   return (
-    <div className="px px-card px-rise absolute top-3 left-3 z-20 flex w-[13.5rem] flex-col gap-3 p-3 [--px-c:var(--color-text)] [--px-dc:var(--color-text)]">
-      <div role="radiogroup" aria-label="Paint tool" className="grid grid-cols-3 gap-1.5">
+    <div className="px px-card px-rise absolute top-3 left-3 z-20 flex w-[15rem] flex-col gap-3 p-3 [--px-c:var(--color-text)] [--px-dc:var(--color-text)] max-sm:inset-x-2 max-sm:top-auto max-sm:bottom-2 max-sm:w-auto max-sm:gap-2 max-sm:p-2">
+      <div className="flex items-stretch gap-2">
+      <div role="radiogroup" aria-label="Paint tool" className="grid flex-1 grid-cols-3 gap-1.5">
         {PAINT_TOOLS.map((t) => {
           const on = t.shape === shape;
           return (
@@ -329,20 +350,44 @@ function PaintPanel({
               type="button"
               role="radio"
               aria-checked={on}
+              aria-label={t.label}
               title={`${t.label} (${t.key}). ${t.hint}`}
               onClick={() => onShape(t.shape)}
               className={`flex flex-col items-center gap-0.5 rounded-[9px_4px_8px_5px/5px_8px_4px_9px] px-1 py-1.5 text-[0.7rem] leading-none font-semibold transition-colors ${on ? "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]" : "hover:bg-text/[0.06]"}`}
             >
               <PixelIcon name={t.icon} size={24} />
-              <span className="whitespace-nowrap">{t.label === "Fill a face" ? "Fill" : t.label}</span>
+              <span className="whitespace-nowrap max-sm:hidden">{t.label === "Fill a face" ? "Fill" : t.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      <Button size="s" onClick={onDone} className="sm:hidden">
+        Done
+      </Button>
+      </div>
+
+      <div role="radiogroup" aria-label="What it paints" className="grid grid-cols-3 gap-0.5 rounded-[7px] bg-text/[0.06] p-0.5">
+        {BRUSHES.map((b) => {
+          const on = b.brush === brush;
+          return (
+            <button
+              key={b.brush}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => onBrush(b.brush)}
+              className={`flex items-center justify-center gap-1 rounded-[6px] px-1 py-1.5 text-[0.74rem] leading-none font-semibold whitespace-nowrap transition-colors ${on ? "bg-card shadow-[0_1px_0_var(--color-text)]" : "text-quiet hover:text-text"}`}
+            >
+              <Dab colour={b.colour} size={9} />
+              {b.label}
             </button>
           );
         })}
       </div>
 
-      <label className="flex flex-col gap-1" title={slider.hint}>
-        <span className="flex items-baseline justify-between text-[0.8rem]">
-          <span className="font-semibold">{slider.label}</span>
+      <label className="flex flex-col gap-1 max-sm:flex-row max-sm:items-center max-sm:gap-2" title={slider.hint}>
+        <span className="flex items-baseline justify-between gap-2 text-[0.8rem] max-sm:order-last max-sm:flex-none">
+          <span className="font-semibold max-sm:hidden">{slider.label}</span>
           <span className="tnum text-quiet">{slider.shown}</span>
         </span>
         <input
@@ -352,17 +397,16 @@ function PaintPanel({
           step={slider.step}
           value={slider.value}
           onChange={(e) => slider.onChange(Number(e.target.value))}
-          className="w-full accent-[var(--color-flame)]"
+          aria-label={slider.label}
+          className="w-full accent-[var(--color-flame)] max-sm:min-w-0 max-sm:flex-1"
         />
-        <span className="text-[0.72rem] text-quiet">
+        <span className="text-[0.72rem] text-quiet pointer-coarse:hidden max-sm:hidden">
           <kbd>[</kbd> and <kbd>]</kbd> change it
         </span>
       </label>
 
-      <ul className="flex flex-col gap-1 border-t border-rule pt-2 text-[0.78rem]">
-        <li className="flex items-center gap-1.5">
-          <Dab colour={MARKS.enforce} size={10} /> <span><b>Left</b> {fill ? "click" : "drag"}: add supports</span>
-        </li>
+      {/* With a mouse, the buttons are quicker than the switch; on a touch screen the switch is all there is. */}
+      <ul className="flex flex-col gap-1 border-t border-rule pt-2 text-[0.78rem] pointer-coarse:hidden max-sm:hidden">
         <li className="flex items-center gap-1.5">
           <Dab colour="#ffffff" size={10} /> <span><b>Right</b> {fill ? "click" : "drag"}: remove</span>
         </li>
@@ -370,8 +414,11 @@ function PaintPanel({
           <Dab colour={MARKS.block} size={10} /> <span><b>Shift</b> + left: keep supports off</span>
         </li>
       </ul>
+      <p className="hidden border-t border-rule pt-2 text-[0.78rem] text-quiet pointer-coarse:block max-sm:hidden!">
+        {fill ? "Tap a face to fill it." : "Drag on the object to paint."} Drag beside it to turn it; pinch to zoom.
+      </p>
 
-      <Button size="s" onClick={onDone}>
+      <Button size="s" onClick={onDone} className="max-sm:hidden">
         Done
       </Button>
     </div>
@@ -390,6 +437,7 @@ function PartCopies({
   wrong,
   tool,
   radius,
+  brush,
   shape,
   fillAngle,
   pivot,
@@ -409,6 +457,7 @@ function PartCopies({
   wrong: Map<string, Trouble>;
   tool: Tool | null;
   radius: number;
+  brush: Brush;
   shape: PaintShape;
   fillAngle: number;
   pivot: React.RefObject<Group | null>;
@@ -529,7 +578,7 @@ function PartCopies({
         setFillAt((now) => (now?.id === item.copy.id && now.triangle === hit.triangle ? now : { id: item.copy.id, triangle: hit.triangle }));
         // One click, one fill; a drag after it turns the view as usual.
         if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
-          strokeValue.current = valueFor(hit.event);
+          strokeValue.current = valueFor(hit.event, brush);
           painting.current = true;
           paintAt(hit);
           finish();
@@ -538,7 +587,7 @@ function PartCopies({
       }
       showTip(hit);
       if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
-        strokeValue.current = valueFor(hit.event);
+        strokeValue.current = valueFor(hit.event, brush);
         painting.current = true;
         (get().controls as { enabled: boolean } | null)!.enabled = false;
       }
@@ -595,7 +644,8 @@ function PartCopies({
   );
 }
 
-const valueFor = (event: { button: number; shiftKey: boolean }) => (event.button === 2 ? PAINT_NONE : event.shiftKey ? PAINT_BLOCK : PAINT_ENFORCE);
+const valueFor = (event: { button: number; shiftKey: boolean }, brush: Brush) =>
+  event.button === 2 ? PAINT_NONE : event.shiftKey ? PAINT_BLOCK : BRUSHES.find((b) => b.brush === brush)!.value;
 
 /** Loose triangles as a shape to draw, freed when they change. */
 function useTriangles(positions: Float32Array | null): BufferGeometry | null {
