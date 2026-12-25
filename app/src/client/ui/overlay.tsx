@@ -96,6 +96,7 @@ export function Dialog({
   wide,
   width,
   actions,
+  top,
 }: {
   open: boolean;
   onClose: () => void;
@@ -105,6 +106,8 @@ export function Dialog({
   wide?: boolean;
   /** Controls beside the title, before the close button. */
   actions?: ReactNode;
+  /** Sit near the top rather than the middle, so a body that changes height grows downward instead of jumping. */
+  top?: boolean;
   /** A width of its own, e.g. "40rem", between the plain and the wide box. */
   width?: string;
 }) {
@@ -115,7 +118,7 @@ export function Dialog({
         {open && (
           <Base.Portal forceMount>
             <Base.Overlay asChild forceMount>
-              <motion.div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-on-marker/45 p-5" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }}>
+              <motion.div className={`fixed inset-0 z-50 grid overflow-y-auto bg-on-marker/45 p-5 ${top ? "items-start justify-items-center sm:pt-[5vh]" : "place-items-center"}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }}>
                 <Base.Content asChild forceMount aria-describedby={undefined} {...focus} onEscapeKeyDown={keepForMenu}>
                   <motion.div
                     style={width ? { maxWidth: width } : undefined}

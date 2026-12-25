@@ -177,8 +177,8 @@ function Deck({ w, onDone }: { w: WrappedYear; onDone: () => void }) {
           {at + 1} / {total}
         </span>
         {at === total - 1 ? (
-          <Button kind="plain" icon="check" disabled>
-            That’s all
+          <Button kind="main" icon="check" onClick={onDone}>
+            Done
           </Button>
         ) : (
           <Button kind="main" trail="right" onClick={() => go(at + 1)}>
@@ -230,7 +230,7 @@ export default function WrappedDialog({ open, year, onYear, onClose }: { open: b
 
   const years =
     data && data.availableYears.length > 1 ? (
-      <div role="group" aria-label="Pick a year" className="flex flex-wrap items-center gap-1.5">
+      <div role="group" aria-label="Pick a year" className="flex items-center gap-1.5">
         {data.availableYears.map((y) => (
           <Button
             key={y}
@@ -248,7 +248,7 @@ export default function WrappedDialog({ open, year, onYear, onClose }: { open: b
     ) : undefined;
 
   return (
-    <Dialog open={open} onClose={onClose} title={data ? `Wrapped ${data.year}` : "Wrapped"} actions={years} width="60rem">
+    <Dialog open={open} onClose={onClose} title={data ? `Wrapped ${data.year}` : "Wrapped"} actions={years} width="66rem" top>
       {!data && query.isPending ? (
         <DeckSkeleton />
       ) : !data && query.error ? (

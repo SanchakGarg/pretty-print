@@ -662,7 +662,7 @@ export function ShareCard({ w, onReplay, onDone }: { w: WrappedYear; onReplay: (
               Replay
             </Button>
             <Button kind="plain" icon="clock" onClick={onDone}>
-              Back to history
+              History
             </Button>
             <ButtonLink to="/printers" kind="plain" icon="printer">
               Printers
