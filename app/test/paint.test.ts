@@ -1,7 +1,7 @@
 import { BoxGeometry, CylinderGeometry } from "three";
 import { describe, expect, it } from "vitest";
 
-import { PAINT_ENFORCE, PAINT_NONE, fillRegion, paintFill, paintSphere } from "@shared/geometry/paint";
+import { PAINT_ENFORCE, PAINT_NONE, colourToMask, colourValue, fillRegion, maskToColour, maskToPaint, paintFill, paintSphere, paintToMask, paintedSlots } from "@shared/geometry/paint";
 
 // A box's faces come +x, -x, +y, -y, +z, -z, two triangles each.
 const TOP = [8, 9];
@@ -52,5 +52,36 @@ describe("fill", () => {
     paintFill(geometry, mask, PAINT_NONE, 8, 5);
     expect(painted(mask)).toHaveLength(10);
     expect(paintFill(geometry, mask, PAINT_NONE, 8, 5)).toBe(false);
+  });
+});
+
+describe("colour paint", () => {
+  it("round-trips through a byte per triangle", () => {
+    const colour = { base: 2, slots: { "1": [0, 5], "3": [7, 2] } };
+    const mask = colourToMask(colour, 10);
+    expect([...mask]).toEqual([1, 0, 3, 0, 0, 1, 0, 3, 0, 0]);
+    expect(maskToColour(mask, 2)).toEqual({ base: 2, slots: { "1": [0, 5], "3": [2, 7] } });
+    expect(paintedSlots(mask)).toEqual([1, 3]);
+  });
+
+  it("drops the base slot, triangles out of range and slots out of range", () => {
+    const mask = colourToMask({ base: 1, slots: { "1": [0], "2": [1, 99, -1], "0": [2], "300": [3] } }, 4);
+    expect([...mask]).toEqual([0, 2, 0, 0]);
+    expect(maskToColour(mask, 1)).toEqual({ base: 1, slots: { "2": [1] } });
+    expect(colourToMask(undefined, 3)).toEqual(new Uint8Array(3));
+  });
+
+  it("paints with the brushes: the base colour is no paint, rubbing out goes back to it", () => {
+    const geometry = box();
+    const mask = colourToMask({ base: 1, slots: {} }, 12);
+    paintFill(geometry, mask, colourValue(3, 1), 8, 5);
+    expect(maskToColour(mask, 1)).toEqual({ base: 1, slots: { "3": [8, 9] } });
+    paintFill(geometry, mask, colourValue(1, 1), 8, 5);
+    expect(maskToColour(mask, 1)).toEqual({ base: 1, slots: {} });
+  });
+
+  it("leaves support paint as it was", () => {
+    const paint = { enforce: [1, 3], block: [2] };
+    expect(maskToPaint(paintToMask(paint, 5))).toEqual(paint);
   });
 });

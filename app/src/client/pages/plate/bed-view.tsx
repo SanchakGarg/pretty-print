@@ -5,7 +5,8 @@ import { Matrix4, type Mesh, type PerspectiveCamera, type Vector3 } from "three"
 
 import { BED_MARGIN, makeBed } from "@client/three/bed";
 import { BED_VIEW, FOV, frame } from "@client/three/framing";
-import { disposeTree, makeInkModel, makeShadow } from "@client/three/ink";
+import { disposeTree, makeInkModel, makePatch, makeShadow, maskedTriangles } from "@client/three/ink";
+import { colourToMask, paintedSlots } from "@shared/geometry/paint";
 import { LetScroll } from "@client/three/let-scroll";
 import type { PlateDetail } from "@shared/api";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -39,15 +40,33 @@ export default function BedView({ plate, onReady, onFail }: { plate: PlateDetail
   return (
     <BedCanvas bed={plate.printer.bed} onReady={onReady}>
       {things.map((thing) => (
-        <Copy key={thing.key} thing={{ ...thing, colour }} />
+        // A plate of several colours draws each copy in its own; a one-colour plate in the filament it prints with.
+        <Copy key={thing.key} thing={thing.painted ? thing : { ...thing, colour }} />
       ))}
     </BedCanvas>
   );
 }
 
-function Copy({ thing: { model, matrix, colour } }: { thing: Thing }) {
+function Copy({ thing: { model, matrix, colour, painted } }: { thing: Thing }) {
   const invalidate = useThree((s) => s.invalidate);
   const [ink, shadow] = useMemo(() => [makeInkModel(model.geometry, "#ffffff"), makeShadow(model.geometry)] as const, [model]);
+  // The colours painted on it, on top of its own.
+  const patches = useMemo(() => {
+    if (!painted) return [];
+    const mask = colourToMask(painted.colour, model.triangleCount);
+    return paintedSlots(mask).flatMap((slot) => {
+      const shape = maskedTriangles(model.geometry, mask, slot);
+      return shape ? [makePatch(shape, painted.slots[slot - 1] ?? colour)] : [];
+    });
+  }, [model, painted, colour]);
+  useEffect(
+    () => () =>
+      patches.forEach((p) => {
+        p.material.dispose();
+        p.geometry.dispose();
+      }),
+    [patches],
+  );
   const place = useMemo(() => new Matrix4().fromArray(matrix), [matrix]);
   useEffect(
     () => () => {
@@ -64,6 +83,9 @@ function Copy({ thing: { model, matrix, colour } }: { thing: Thing }) {
     <group matrix={place} matrixAutoUpdate={false}>
       <primitive object={ink.object} dispose={null} />
       <primitive object={shadow} dispose={null} />
+      {patches.map((p) => (
+        <primitive key={p.uuid} object={p} dispose={null} />
+      ))}
     </group>
   );
 }

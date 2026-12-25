@@ -1,4 +1,4 @@
-import { Color, DoubleSide, BackSide, NotEqualStencilFunc, ReplaceStencilOp, BufferAttribute, Group, Mesh, ShaderMaterial, Vector2, type BufferGeometry, type Object3D, type WebGLRenderer } from "three";
+import { Color, DoubleSide, BackSide, NotEqualStencilFunc, ReplaceStencilOp, BufferAttribute, BufferGeometry, Group, Mesh, ShaderMaterial, Vector2, type Object3D, type WebGLRenderer } from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
@@ -315,6 +315,59 @@ export function makeInkModel(geometry: BufferGeometry, colour: string): InkModel
     },
   };
 }
+
+/**
+ * The triangles of a model whose mask byte is `value` (a colour painted on it), as their own shape, with the
+ * smooth normals the drawing gives the whole model so they shade the same. Null when there are none.
+ */
+export function maskedTriangles(geometry: BufferGeometry, mask: Uint8Array, value: number): BufferGeometry | null {
+  prepareInk(geometry);
+  const p = geometry.getAttribute("position").array;
+  const n = geometry.getAttribute("normal").array;
+  let count = 0;
+  for (let t = 0; t < mask.length; t += 1) if (mask[t] === value) count += 1;
+  if (count === 0) return null;
+  const position = new Float32Array(count * 9);
+  const normal = new Float32Array(count * 9);
+  let o = 0;
+  for (let t = 0; t < mask.length; t += 1) {
+    if (mask[t] !== value) continue;
+    for (let k = 0; k < 9; k += 1) {
+      position[o + k] = p[t * 9 + k]!;
+      normal[o + k] = n[t * 9 + k]!;
+    }
+    o += 9;
+  }
+  const out = new BufferGeometry();
+  out.setAttribute("position", new BufferAttribute(position, 3));
+  out.setAttribute("normal", new BufferAttribute(normal, 3));
+  return out;
+}
+
+/**
+ * The marker tones for a colour painted on a model: the same shading as the model under it, drawn just in
+ * front of it (the model itself is pushed back a little), so the ink lines stay on top of both.
+ */
+export function patchMaterial(colour: string): ShaderMaterial {
+  const material = tones(colour);
+  material.polygonOffset = false;
+  return material;
+}
+
+/** A patch of painted colour (from maskedTriangles) as a mesh to put beside the model's own. Dispose its material and geometry when done. */
+export function makePatch(shape: BufferGeometry, colour: string): Mesh<BufferGeometry, ShaderMaterial> {
+  const material = patchMaterial(colour);
+  const mesh = new Mesh(shape, material);
+  mesh.raycast = () => {};
+  // Hatching as fine as the model's, whatever the screen.
+  mesh.onBeforeRender = (gl) => {
+    material.uniforms.scale!.value = gl.getPixelRatio();
+  };
+  return mesh;
+}
+
+/** Set a patch's colour, as a model's setColour does. */
+export const setPatchColour = (material: ShaderMaterial, hex: string) => material.uniforms.colour!.value.copy(drawnColour(hex));
 
 /** Free everything drawn under an object that this file did not make (planes, textures). */
 export function disposeTree(root: Object3D) {

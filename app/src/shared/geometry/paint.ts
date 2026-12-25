@@ -173,6 +173,50 @@ export function paintedPositions(geometry: BufferGeometry, mask: Uint8Array, val
   return out;
 }
 
+/*
+ * Colour painting uses the same kind of mask, a byte per triangle, holding a
+ * filament slot (1, 2, 3…): 0 is the part's own base slot, anything else a
+ * slot painted over it. The brushes above work on it unchanged: paint with
+ * the slot's number, rub out with 0.
+ */
+
+/** What a part's colour paint holds: its base slot, and the triangles painted in other slots, keyed "2", "3"… */
+export type ColourMask = { base: number; slots: Record<string, number[]> };
+
+/** The value a colour brush paints for `slot` on a part whose base is `base`: its own base is no paint at all. */
+export const colourValue = (slot: number, base: number) => (slot === base ? PAINT_NONE : slot);
+
+/** Colour paint to a byte per triangle. Slots outside 1..255, the base itself and out-of-range triangles are dropped. */
+export function colourToMask(colour: ColourMask | undefined, triangleCount: number): Uint8Array {
+  const mask = new Uint8Array(triangleCount);
+  if (!colour) return mask;
+  // Lowest slot first, so a triangle listed twice ends up in the higher one, whatever order the keys come in.
+  const slots = Object.keys(colour.slots)
+    .map(Number)
+    .filter((s) => Number.isInteger(s) && s >= 1 && s <= 255 && s !== colour.base)
+    .sort((a, b) => a - b);
+  for (const slot of slots) for (const t of colour.slots[String(slot)] ?? []) if (t >= 0 && t < triangleCount) mask[t] = slot;
+  return mask;
+}
+
+/** A byte per triangle back to colour paint on `base`: sorted triangles per slot, empty slots left out. */
+export function maskToColour(mask: Uint8Array, base: number): ColourMask {
+  const slots: Record<string, number[]> = {};
+  for (let t = 0; t < mask.length; t += 1) {
+    const slot = mask[t]!;
+    if (slot === PAINT_NONE || slot === base) continue;
+    (slots[String(slot)] ??= []).push(t);
+  }
+  return { base, slots };
+}
+
+/** The slots painted on a colour mask (not the base), lowest first. */
+export function paintedSlots(mask: Uint8Array): number[] {
+  const seen = new Set<number>();
+  for (let t = 0; t < mask.length; t += 1) if (mask[t]) seen.add(mask[t]!);
+  return [...seen].sort((a, b) => a - b);
+}
+
 /** Count painted triangles. */
 export function paintCounts(mask: Uint8Array): { enforce: number; block: number } {
   let enforce = 0;

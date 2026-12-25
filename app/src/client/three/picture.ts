@@ -1,11 +1,13 @@
 import { Box3, DoubleSide, Group, Matrix4, Mesh, NoToneMapping, PerspectiveCamera, Scene, ShaderMaterial, WebGLRenderer, type BufferGeometry } from "three";
 
+import type { ColourPaint } from "@shared/api";
+import { colourToMask, paintedSlots } from "@shared/geometry/paint";
 import type { PrinterBed } from "@shared/geometry/printers";
 import type { LoadedModel, Vec3 } from "@shared/geometry/types";
 
 import { BED_MARGIN, makeBed } from "./bed";
 import { BED_VIEW, FOV, MODEL_VIEW, frame } from "./framing";
-import { disposeTree, drawnColour, makeInkModel, prepareInk } from "./ink";
+import { disposeTree, drawnColour, makeInkModel, makePatch, maskedTriangles, prepareInk } from "./ink";
 
 /*
  * Small PNG drawings of models and plates, made off screen and kept on the
@@ -28,7 +30,38 @@ function studio(width: number, height: number, ratio = 2) {
   return renderer;
 }
 
-export type Item = { model: LoadedModel; colour: string; /** Column-major 4×4 onto the bed. Left out: as the file has it. */ matrix?: number[] };
+export type Item = {
+  model: LoadedModel;
+  /** Its colour (its base slot's, on a plate of several colours). */
+  colour: string;
+  /** Column-major 4×4 onto the bed. Left out: as the file has it. */
+  matrix?: number[];
+  /** Colour painted on it: each slot's colour (slot 1 first) and its part's colour paint. */
+  painted?: { slots: readonly string[]; colour: ColourPaint };
+};
+
+/** The colours painted on a model, as meshes to add to its drawing: marker patches, or plain plastic for the printer. */
+function patchesOf(item: Item, look: Look): Array<{ mesh: Mesh; dispose: () => void }> {
+  if (!item.painted) return [];
+  const { geometry, triangleCount } = item.model;
+  const mask = colourToMask(item.painted.colour, triangleCount);
+  return paintedSlots(mask).flatMap((slot) => {
+    const shape = maskedTriangles(geometry, mask, slot);
+    if (!shape) return [];
+    const colour = item.painted!.slots[slot - 1] ?? item.colour;
+    if (look === "printer") {
+      const drawn = makePrinterModel(shape, colour);
+      const mesh = drawn.object.children[0] as Mesh;
+      // Just in front of the model's own surface.
+      (mesh.material as ShaderMaterial).polygonOffset = true;
+      (mesh.material as ShaderMaterial).polygonOffsetFactor = -1;
+      (mesh.material as ShaderMaterial).polygonOffsetUnits = -1;
+      return [{ mesh, dispose: () => (drawn.dispose(), shape.dispose()) }];
+    }
+    const mesh = makePatch(shape, colour);
+    return [{ mesh, dispose: () => (mesh.material.dispose(), shape.dispose()) }];
+  });
+}
 
 /** How the models are drawn: with markers, or plainly lit for the printer's screen. */
 type Look = "ink" | "printer";
@@ -74,14 +107,17 @@ function makePrinterModel(geometry: BufferGeometry, colour: string) {
 async function paint(items: Item[], bed: PrinterBed | null, width: number, height: number, view: Vec3, look: Look = "ink", ratio = 2): Promise<HTMLCanvasElement> {
   const scene = new Scene();
   const boxes: Array<{ min: Vec3; max: Vec3 }> = [];
-  const models = items.map(({ model, colour, matrix }) => {
+  const models = items.map((item) => {
+    const { model, colour, matrix } = item;
     const drawn = look === "printer" ? makePrinterModel(model.geometry, colour) : makeInkModel(model.geometry, colour);
+    const patches = patchesOf(item, look);
+    for (const p of patches) drawn.object.add(p.mesh);
     const m = matrix ? new Matrix4().fromArray(matrix) : new Matrix4();
     drawn.object.applyMatrix4(m);
     scene.add(drawn.object);
     const box = new Box3().setFromArray([...model.bounds.min, ...model.bounds.max]).applyMatrix4(m);
     boxes.push({ min: box.min.toArray(), max: box.max.toArray() });
-    return drawn;
+    return { dispose: () => (drawn.dispose(), patches.forEach((p) => p.dispose())) };
   });
   if (bed) {
     const { width: w, depth: d } = bed;
