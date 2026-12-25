@@ -527,7 +527,9 @@ export async function runSlice(plateId: string, { keepStatus = false }: { keepSt
       engine,
       process: choice.process,
       filaments: choice.filaments,
-      filamentOverrides: choice.filamentOverrides,
+      // Each filament's own colour: without it Bambu Studio takes filaments of one profile for one filament, and a
+      // plate of two colours fails to slice (or crashes it).
+      filamentOverrides: choice.filaments.map((_, i) => ({ ...(choice.filamentOverrides[i] ?? {}), ...(list[i]?.colourHex ? { filament_colour: [list[i]!.colourHex.toUpperCase()] } : {}) })),
       // One filament: the nozzle it prints with. Several: each one's, as a map.
       ...(list.length > 1 ? { filamentMap: filamentMapOf(plate, list) } : { extruder: plate.extruder }),
       ...(nozzles ? { nozzles } : {}),
