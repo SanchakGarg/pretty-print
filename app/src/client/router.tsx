@@ -6,6 +6,7 @@ import { ButtonLink } from "@client/ui/button";
 import { ContextMenuProvider } from "@client/ui/context-menu";
 import { EmptyState } from "@client/ui/scene/empty-state";
 import { AppShell, Page } from "@client/ui/shell";
+import { canSlice } from "@shared/roles";
 
 function Root() {
   useLiveUpdates();
@@ -71,6 +72,13 @@ function SignedIn() {
   );
 }
 
+/** The Slicer and the plate screens, for makers and admins; members get "not here", like the API. */
+function SlicerOnly({ children }: { children?: ReactNode }) {
+  const { data: me } = useMe();
+  if (!me) return null;
+  return canSlice(me.role) ? (children ?? <Outlet />) : <Lost />;
+}
+
 /** Admin pages answer "not here" to members, like the API does. */
 function AdminOnly({ children }: { children?: ReactNode }) {
   const { data: me } = useMe();
@@ -111,6 +119,7 @@ const PrinterPage = lazy(() => import("@client/pages/printer"));
 const History = lazy(() => import("@client/pages/history"));
 const Settings = lazy(() => import("@client/pages/settings"));
 const Kit = lazy(() => import("@client/pages/kit"));
+const Slicer = lazy(() => import("@client/pages/slicer"));
 
 export const router = createBrowserRouter([
   {
@@ -124,14 +133,21 @@ export const router = createBrowserRouter([
           { path: "/queue", element: <Queue /> },
           { path: "/kit", element: <Kit /> },
           {
-            element: <AdminOnly />,
+            // A maker reaches only their own plates here; the server says 404 to the rest.
+            element: <SlicerOnly />,
             children: [
-              { path: "/prints", element: <AllPrints /> },
-              { path: "/plates", element: <Plates /> },
+              { path: "/slicer", element: <Slicer /> },
               { path: "/plates/new", element: <PlateBuilder /> },
               { path: "/plates/sliced", element: <Sliced /> },
               { path: "/plates/:code", element: <PlatePage /> },
               { path: "/plates/:code/edit", element: <PlateBuilder /> },
+            ],
+          },
+          {
+            element: <AdminOnly />,
+            children: [
+              { path: "/prints", element: <AllPrints /> },
+              { path: "/plates", element: <Plates /> },
               { path: "/printers", element: <Printers /> },
               { path: "/printers/:code", element: <PrinterPage /> },
               { path: "/printers/settings", element: <Settings /> },

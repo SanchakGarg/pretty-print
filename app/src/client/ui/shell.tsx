@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { NavLink, useMatch } from "react-router";
 
+import type { Role } from "@shared/api";
+import { canSlice } from "@shared/roles";
+
 import { Tag } from "./badge";
 import { Button } from "./button";
 import { useMenu, type MenuEntry } from "./context-menu";
@@ -25,7 +28,7 @@ import { WobbleFilter } from "./wobble";
  * that differ between a light and a dark sidebar.
  */
 
-export type ShellUser = { id: string; code: string; name: string; role: "admin" | "member" };
+export type ShellUser = { id: string; code: string; name: string; role: Role };
 export type Scene = "print" | "queue" | "prints" | "plates" | "printers" | "signin";
 
 type NavItem = { to: string; label: string; icon: IconName; count?: number | null; end?: boolean };
@@ -35,6 +38,8 @@ export function navFor(role: ShellUser["role"], counts: { queue?: number | null;
     everyone: [
       { to: "/", label: "Print", icon: "nozzle", end: true },
       { to: "/queue", label: "Queue", icon: "queue", count: counts.queue },
+      // Makers and admins put their own files on plates, slice and print them.
+      ...(canSlice(role) ? [{ to: "/slicer", label: "Slicer", icon: "layers" as const }] : []),
     ],
     admin:
       role === "admin"
@@ -137,7 +142,7 @@ function AccountCard({ me, slim, onLogout }: { me: ShellUser; slim: boolean; onL
         <div className="min-w-0">
           <div className="truncate font-semibold text-on-night">{me.name}</div>
           <div className="mt-1 flex items-center gap-2 text-[0.78rem] text-on-night-quiet">
-            {me.role === "admin" ? <Tag tone="flame">Admin</Tag> : <span>Member</span>}
+            {me.role === "admin" ? <Tag tone="flame">Admin</Tag> : me.role === "maker" ? <Tag tone="dark">Maker</Tag> : <span>Member</span>}
           </div>
         </div>
       </div>

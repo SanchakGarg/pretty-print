@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
+import { useHomes } from "@client/lib/home";
 import { useControlPlate, usePlateStatus, usePrinters, useRetryPlate, useSlicePlate, useSlicing } from "@client/lib/api";
 import { Button, ButtonLink } from "@client/ui/button";
 import { cheerBuddy, sadBuddy } from "@client/ui/creature";
@@ -36,6 +37,7 @@ export function NowCard({ plate }: { plate: PlateDetail }) {
 }
 
 function Body({ plate, printer, printersLoading }: { plate: PlateDetail; printer: PrinterView | undefined; printersLoading: boolean }) {
+  const homes = useHomes();
   const name = plate.printer.name;
   switch (plate.status) {
     case "draft":
@@ -74,10 +76,10 @@ function Body({ plate, printer, printersLoading }: { plate: PlateDetail; printer
       return (
         <div className="flex flex-col items-start gap-4">
           <Headline icon="x" tone="off" title="Taken apart">
-            Its copies went back to waiting. Make a new plate from All prints.
+            Its copies went back to waiting. Make a new plate from {homes.admin ? "All prints" : "the Slicer"}.
           </Headline>
-          <ButtonLink to="/prints" icon="table" size="s">
-            Go to All prints
+          <ButtonLink to={homes.prints.to} icon={homes.admin ? "table" : "layers"} size="s">
+            Go to {homes.prints.label === "Slicer" ? "the Slicer" : homes.prints.label}
           </ButtonLink>
         </div>
       );
@@ -391,6 +393,7 @@ function Failed({ plate }: { plate: PlateDetail }) {
 /** Not printing it after all: its copies go back to waiting. Asks first. */
 function TakeApart({ plate }: { plate: PlateDetail }) {
   const go = useNavigate();
+  const homes = useHomes();
   const [asking, setAsking] = useState(false);
   useOffer("takeApart", { label: "Take apart", run: () => setAsking(true) });
   return (
@@ -399,7 +402,7 @@ function TakeApart({ plate }: { plate: PlateDetail }) {
       <Button kind="danger" size="s" icon="trash" onClick={() => setAsking(true)}>
         Take apart
       </Button>
-      <TakeApartDialog plate={plate} open={asking} onClose={() => setAsking(false)} onDone={() => void go("/plates")} />
+      <TakeApartDialog plate={plate} open={asking} onClose={() => setAsking(false)} onDone={() => void go(homes.plates.to)} />
     </div>
   );
 }

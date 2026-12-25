@@ -1,6 +1,7 @@
 import { Link } from "react-router";
 import { useEffect, type ReactNode } from "react";
 
+import { useHomes } from "@client/lib/home";
 import { Switch } from "@client/ui/checkbox";
 import { NumberField, TextArea } from "@client/ui/fields";
 import { PixelIcon } from "@client/ui/pixel/icons";
@@ -281,6 +282,8 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
 
 /** "its page": the printer's page, where its profiles are added. */
 function AddOnPage({ code }: { code: string }) {
+  // Only admins reach printer pages: a maker asks one.
+  if (!useHomes().admin) return <>its page (ask an admin)</>;
   return (
     <Link to={`/printers/${code}`} className="font-semibold text-link underline underline-offset-2">
       its page

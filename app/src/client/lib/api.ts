@@ -21,6 +21,7 @@ import type {
   JobView,
   Me,
   MeInput,
+  AddPartsInput,
   NewJobInput,
   NewPlatesInput,
   NewPrinterInput,
@@ -122,7 +123,8 @@ export const queryClient = new QueryClient({
 
 /* ---------- query keys ---------- */
 
-export type PlateFilter = { status?: PlateStatus; includeCancelled?: boolean };
+/** `mine`: only plates you made (always so for a maker). */
+export type PlateFilter = { status?: PlateStatus; includeCancelled?: boolean; mine?: boolean };
 
 export const keys = {
   me: ["me"] as const,
@@ -302,6 +304,10 @@ function useJobChange<Input>(send: (input: Input) => Promise<JobView>) {
 
 export const useCreateJob = () => useJobChange((job: NewJobInput) => request<JobView>("/jobs", { method: "POST", json: job }));
 
+/** Makers and admins: more files for one of their Slicer prints. */
+export const useAddParts = () =>
+  useJobChange(({ code, ...input }: { code: string } & AddPartsInput) => request<JobView>(`/jobs/${encodeURIComponent(code)}/parts`, { method: "POST", json: input }));
+
 /**
  * Change a job's state. Owners may only withdraw, and only while none of it
  * is on a plate; admins may set any state ("sent_back" needs remarks).
@@ -374,7 +380,7 @@ export const savePartPicture = (partId: string, png: Blob) => request<{ ok: true
 export const usePlates = (filter: PlateFilter = {}) =>
   useQuery({
     queryKey: keys.plates(filter),
-    queryFn: () => request<PlateView[]>(`/plates${search({ status: filter.status, include: filter.includeCancelled ? "cancelled" : undefined })}`),
+    queryFn: () => request<PlateView[]>(`/plates${search({ status: filter.status, include: filter.includeCancelled ? "cancelled" : undefined, mine: filter.mine ? "1" : undefined })}`),
   });
 
 /** On a printer now, it is asked again every 15 s too, in case a live update went missing. */

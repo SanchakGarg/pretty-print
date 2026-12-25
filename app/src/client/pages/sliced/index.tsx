@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
+import { useHomes } from "@client/lib/home";
 import { RequestError, keys, request, useSlicePlate, useSlicing } from "@client/lib/api";
 import { PlateBadge } from "@client/ui/badge";
 import { Button, ButtonLink } from "@client/ui/button";
@@ -36,6 +37,7 @@ const SlicedView = lazy(() => import("@client/ui/sliced-view"));
  */
 export default function SlicedPage() {
   const [params] = useSearchParams();
+  const homes = useHomes();
   const codes = useMemo(
     () => [...new Set((params.get("plates") ?? "").split(",").map((s) => s.trim().toUpperCase()).filter((s) => /^P-[0-9A-Z]{4,}$/.test(s)))].slice(0, 12),
     [params],
@@ -48,12 +50,12 @@ export default function SlicedPage() {
             art="no-results"
             title="No plates to show"
             action={
-              <ButtonLink to="/plates" icon="plate">
-                See all plates
+              <ButtonLink to={homes.plates.to} icon="plate">
+                {homes.admin ? "See all plates" : "Go to the Slicer"}
               </ButtonLink>
             }
           >
-            Make a plate from All prints, then press Slice. It shows here while it slices.
+            Make a plate{homes.admin ? " from All prints" : ""}, then press Slice. It shows here while it slices.
           </EmptyState>
         </Card>
       </Page>
@@ -62,12 +64,17 @@ export default function SlicedPage() {
   return <Results key={codes.join()} codes={codes} />;
 }
 
-const back = (
-  <Link to="/plates" className="inline-flex items-center gap-1 text-quiet no-underline hover:text-text">
-    <PixelIcon name="left" size={12} />
-    Plates
-  </Link>
-);
+/** Back to Plates for an admin, to the Slicer for a maker. */
+function Back() {
+  const { plates } = useHomes();
+  return (
+    <Link to={plates.to} className="inline-flex items-center gap-1 text-quiet no-underline hover:text-text">
+      <PixelIcon name="left" size={12} />
+      {plates.label}
+    </Link>
+  );
+}
+const back = <Back />;
 
 function Results({ codes }: { codes: string[] }) {
   const queries = useQueries({

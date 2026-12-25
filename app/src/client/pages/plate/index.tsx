@@ -9,6 +9,7 @@ import {
   usePrinters,
   useSlicePlate,
 } from "@client/lib/api";
+import { useHomes } from "@client/lib/home";
 import { cheerBuddy, sadBuddy } from "@client/ui/creature";
 import { PlateBadge, Tag } from "@client/ui/badge";
 import { Button, ButtonLink } from "@client/ui/button";
@@ -37,19 +38,25 @@ import { cannotSend, printerProblem } from "./words";
 import { PlateStage } from "./stage";
 import { objects } from "./words";
 
-const back = (
-  <Link
-    to="/plates"
-    className="inline-flex items-center gap-1 text-quiet no-underline hover:text-text"
-  >
-    <PixelIcon name="left" size={12} />
-    Plates
-  </Link>
-);
+/** Back to Plates for an admin, to the Slicer for a maker. */
+function Back() {
+  const { plates } = useHomes();
+  return (
+    <Link
+      to={plates.to}
+      className="inline-flex items-center gap-1 text-quiet no-underline hover:text-text"
+    >
+      <PixelIcon name="left" size={12} />
+      {plates.label}
+    </Link>
+  );
+}
+const back = <Back />;
 
 /** One plate: its name over its code, the thing in 3D, what is on it, where it is up to, and what to do next. */
 export default function PlatePage() {
   const { code = "" } = useParams();
+  const homes = useHomes();
   const plate = usePlate(code);
   const shown = code.toUpperCase();
 
@@ -67,8 +74,8 @@ export default function PlatePage() {
               art="no-results"
               title={`There is no plate ${shown}`}
               action={
-                <ButtonLink to="/plates" icon="plate">
-                  See all plates
+                <ButtonLink to={homes.plates.to} icon="plate">
+                  {homes.admin ? "See all plates" : "Go to the Slicer"}
                 </ButtonLink>
               }
             >

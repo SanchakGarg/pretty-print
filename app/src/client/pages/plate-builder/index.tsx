@@ -2,6 +2,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router";
 
+import { useHomes } from "@client/lib/home";
 import { keys, request, usePlate, usePrintOptions } from "@client/lib/api";
 import { Button, ButtonLink } from "@client/ui/button";
 import { EmptyState } from "@client/ui/scene";
@@ -40,6 +41,7 @@ const partsOf = (jobs: JobView[]) => new Map(jobs.flatMap((j) => j.parts.map((p)
 
 function NewPlate() {
   const [params] = useSearchParams();
+  const homes = useHomes();
   const wanted = useMemo(
     () => [...new Set((params.get("parts") ?? "").split(",").map((s) => s.trim().toUpperCase()).filter((s) => /^J-[0-9A-Z]+-\d+$/.test(s)))],
     [params],
@@ -52,12 +54,14 @@ function NewPlate() {
           size="l"
           title="Pick parts first"
           action={
-            <ButtonLink to="/prints" kind="main" icon="table">
-              Go to All prints
+            <ButtonLink to={homes.prints.to} kind="main" icon={homes.admin ? "table" : "layers"}>
+              {homes.admin ? "Go to All prints" : "Go to the Slicer"}
             </ButtonLink>
           }
         >
-          Tick parts in All prints and choose Add to plate, or press New plate on the Plates page. Each filament gets its own plate.
+          {homes.admin
+            ? "Tick parts in All prints and choose Add to plate, or press New plate on the Plates page. Each filament gets its own plate."
+            : "Drop your files on the Slicer page and press Build plate. Each filament gets its own plate."}
         </EmptyState>
       </Shell>
     );
@@ -85,6 +89,7 @@ function LoadNew({ wanted }: { wanted: string[] }) {
 
 /** As they were on arrival: slicing takes the copies out of the queue, and the page should not change under you. */
 function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[]; jobs: JobView[]; options: PrintOptions; live: Map<string, PartView>; onReload: () => void }) {
+  const homes = useHomes();
   const [start] = useState((): Start | null => {
     const found = wanted.flatMap((code) => {
       const job = jobs.find((j) => j.parts.some((p) => p.code === code));
@@ -115,8 +120,8 @@ function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[];
           size="l"
           title="Nothing here can go on a plate"
           action={
-            <ButtonLink to="/prints" kind="main" icon="table">
-              Back to All prints
+            <ButtonLink to={homes.prints.to} kind="main" icon={homes.admin ? "table" : "layers"}>
+              Back to {homes.admin ? "All prints" : "the Slicer"}
             </ButtonLink>
           }
         >

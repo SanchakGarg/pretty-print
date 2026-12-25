@@ -43,8 +43,11 @@ function whyNot(drafts: Draft[], title: string): { text: string; key?: string } 
  * The left column: a new print made of one or more files. At first it is only
  * a place to drop them. Once there are files, the selected one shows in 3D,
  * with every part's settings under it, then the name, a note and Send.
+ *
+ * On the Slicer (`slicer`), the same files go straight in the queue as the
+ * maker's own print, with no review, and onSent opens them in the plate builder.
  */
-export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
+export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) => void; slicer?: boolean }) {
   const toast = useToast();
   const client = useQueryClient();
   const create = useCreateJob();
@@ -98,6 +101,7 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
       const job = await create.mutateAsync({
         title: title.trim(),
         note: note.trim(),
+        ...(slicer ? { direct: true } : {}),
         parts: sent.map((d) => ({
           upload: d.upload!,
           quantity: d.quantity,
@@ -108,8 +112,8 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
         })),
       });
       cheerBuddy();
-      // New prints wait for an admin to check them before they join the queue.
-      toast.say(job.place ? `${job.code} is in the queue. It's ${placeInLine(job.place).toLowerCase()}.` : `${job.code} is sent. An admin will check it, then it joins the queue.`);
+      // New prints wait for an admin to check them before they join the queue; Slicer ones go on a plate now.
+      if (!slicer) toast.say(job.place ? `${job.code} is in the queue. It's ${placeInLine(job.place).toLowerCase()}.` : `${job.code} is sent. An admin will check it, then it joins the queue.`);
       clear();
       setPicked(null);
       setTyped(null);
@@ -154,7 +158,7 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
 
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 id="new-print" className="font-hand text-[1.45rem] font-bold leading-tight">
-          New print
+          {slicer ? "New plate" : "New print"}
         </h2>
         {drafts.length > 0 && (
           <span className="tnum text-[0.86rem] text-quiet">
@@ -169,7 +173,7 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
           <ol aria-label="What happens next" className="m-0 mt-5 flex list-none flex-wrap items-center justify-center gap-x-5 gap-y-2 p-0 text-[0.9rem] text-quiet">
             <Step n={1}>Add your files</Step>
             <Step n={2}>See each in 3D and pick its colour</Step>
-            <Step n={3}>Send it to the queue</Step>
+            <Step n={3}>{slicer ? "Lay out the plate, slice and print" : "Send it to the queue"}</Step>
           </ol>
         </>
       ) : (
@@ -223,7 +227,7 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
                   setTitleError(null);
                 }}
               />
-              <TextArea label="Note for the admins" optional rows={2} maxLength={2000} value={note} placeholder="What is it for? Anything to watch out for?" onChange={(e) => setNote(e.target.value)} />
+              <TextArea label={slicer ? "Note" : "Note for the admins"} optional rows={2} maxLength={2000} value={note} placeholder={slicer ? "What is it for?" : "What is it for? Anything to watch out for?"} onChange={(e) => setNote(e.target.value)} />
             </div>
           </fieldset>
 
@@ -238,8 +242,8 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
                 </span>
               )}
             </div>
-            <Button type="submit" kind="main" size="l" icon="send" wide disabled={Boolean(reason)} busy={sending && "Sending"} aria-describedby="send-why">
-              Send to queue
+            <Button type="submit" kind="main" size="l" icon={slicer ? "plate" : "send"} wide disabled={Boolean(reason)} busy={sending && (slicer ? "Opening" : "Sending")} aria-describedby="send-why">
+              {slicer ? "Build plate" : "Send to queue"}
             </Button>
             <p id="send-why" aria-live="polite" className={`flex min-h-5 flex-wrap items-center justify-center gap-1.5 text-center text-[0.86rem] ${reason ? "text-quiet" : "text-done-deep"}`}>
               {reason ? (
@@ -255,7 +259,7 @@ export function Composer({ onSent }: { onSent: (job: JobView) => void }) {
               ) : sending ? null : (
                 <>
                   <PixelIcon name="check" size={12} className="flex-none" />
-                  Ready to send.
+                  {slicer ? "Ready to lay out." : "Ready to send."}
                 </>
               )}
             </p>
