@@ -56,7 +56,7 @@ import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
 import { ColourStrip } from "./colour-strip";
 import { keepTowerOnBed, towerBox, towerHits } from "./prime-tower";
-import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, sameMaterial, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
+import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
@@ -370,18 +370,26 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   /** A loaded spool clicked in the strip. */
   const pickSpool = (spool: Spool) => {
     const loaded = freshOptions?.find((p) => p.code === printer.code) ?? printer;
-    if (!colourHere) {
-      // One nozzle: it is the plate's one filament, with the profile it matched.
-      setFilamentsOf(tab, [spoolFilament(loaded, spool, here.material)]);
-      const c = choices[tab]!;
-      setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: spoolProfile(loaded, spool, here.material), spoolColourId: null } }));
-      return;
-    }
     const why = spoolBlocked(spool);
     if (why) return toast.note(why);
+    if (!colourHere) {
+      // One nozzle: it is the plate's one filament, in its own material, with the profile it matched.
+      const material = materialOfSpool(spool) ?? here.material;
+      const next = spoolFilament(loaded, spool, material);
+      setFilamentsOf(tab, [next]);
+      if (material !== here.material) {
+        setTabs((all) => all.map((x) => (x.key === tab ? { ...x, material, colourName: next.colourName, colourHex: next.colourHex } : x)));
+        toast.note(`This plate prints in ${material} now, from the spool in ${spool.place}.`);
+      }
+      const c = choices[tab]!;
+      setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: spoolProfile(loaded, spool, material), spoolColourId: null } }));
+      return;
+    }
+    const warning = spoolClash(filaments[tab] ?? [], spool, nozzleName);
     const got = withSpool(filaments[tab] ?? [], loaded, spool, materialOfSpool(spool) ?? here.material);
     if (got.filaments.length !== (filaments[tab] ?? []).length) setFilamentsOf(tab, got.filaments);
     applySlot(got.slot);
+    if (warning) toast.note(warning);
   };
   /**
    * A profile of another material was picked in the panel: the plate's first colour prints in that material,
@@ -394,7 +402,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const first = list[0];
     const others = colourHere ? list.slice(1) : [];
     const hex = first?.colourHex ?? here.colourHex;
-    const spool = nearestSpool(spoolsHere(tab), material, hex, (sp) => !others.some((f) => fromSpool(f, sp)) && !spoolClash(others, sp, nozzleName));
+    const free = (sp: Spool) => !others.some((f) => fromSpool(f, sp));
+    const spool = nearestSpool(spoolsHere(tab), material, hex, (sp) => free(sp) && !spoolClash(others, sp, nozzleName)) ?? nearestSpool(spoolsHere(tab), material, hex, free);
     const name = first && colourOf(material, first.colourName) ? first.colourName : paletteName(material, hex);
     const next = spool ? { ...spoolFilament(loaded, spool, material), profile } : looseFilament(material, name, hex, profile);
     setFilamentsOf(tab, [next, ...others]);
@@ -413,9 +422,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
    * nozzle; one nozzle: it must be the plate's material.
    */
   const spoolBlocked = (spool: Spool): string | null => {
-    if (!colourHere) return sameMaterial(spool, here.material) ? null : `Holds ${spool.type}. This plate is ${here.material}.`;
+    // Any material the slicer knows: a spool of another one switches the plate (one nozzle) or joins it.
     if (!materialOfSpool(spool)) return `Holds ${spool.type}, which plates here don't print with.`;
-    return spoolClash(filaments[tab] ?? [], spool, nozzleName);
+    return null;
   };
 
   const pick = useCallback((id: string | null, adding = false) => {
@@ -679,7 +688,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       for (const p of picks) {
         if (layout.paint[p.part.id]) continue;
         const now = list;
-        const spool = nearestSpool(spools, p.part.material, p.part.colourHex, (sp) => !spoolClash(now, sp, nozzleName));
+        const spool = nearestSpool(spools, p.part.material, p.part.colourHex, (sp) => !spoolClash(now, sp, nozzleName)) ?? nearestSpool(spools, p.part.material, p.part.colourHex);
         if (!spool) continue;
         const got = withSpool(list, printer, spool, p.part.material);
         list = got.filaments;

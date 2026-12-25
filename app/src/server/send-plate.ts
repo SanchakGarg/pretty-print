@@ -20,8 +20,8 @@ import { appWorkDir, dataPath, removeStored } from "@server/storage";
 import type { PlateFilament, SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
 import { NO_COLOUR_SETTINGS, colourLabel } from "@shared/profile-colours";
-import { nozzleCount, nozzleLabel, sendProblem, sendTarget } from "@shared/nozzles";
-import { filamentsOf, mixupWords, nozzleMixup } from "@shared/plate-filaments";
+import { nozzleCount, sendProblem, sendTarget } from "@shared/nozzles";
+import { filamentsOf } from "@shared/plate-filaments";
 import { lookOf } from "@shared/printer-look";
 
 /** What a printer reports while it has nothing on: free to start a print. */
@@ -96,8 +96,6 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
     );
     if (trouble) throw new HttpError(409, several ? `${trouble} (colour ${i + 1})` : trouble);
   }
-  const mixup = map ? nozzleMixup(picked, map) : null;
-  if (mixup) throw new HttpError(409, mixupWords(mixup, `the ${nozzleLabel(view, mixup.extruder, 2).toLowerCase().replace(/^t(\d)/, "T$1")}`));
   // Sliced for another nozzle than the one chosen: slice it again for that one, and send once it is ready.
   if (reslice) {
     await resliceForSend(plate, { ...options, extruder }, filaments);

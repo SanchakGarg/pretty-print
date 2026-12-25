@@ -207,13 +207,13 @@ describe("several kinds of filament on one plate", () => {
     expect(groupForPlates(parts, false, 1)).toHaveLength(2);
   });
 
-  it("never puts two kinds on one nozzle", () => {
+  it("warns, without stopping it, when two kinds share a nozzle", () => {
     const spools = spoolsOf(h2c);
     const petg = spools.find((s) => s.tray === 5)!;
     const redOnRight = withSpool([], h2c, spools.find((s) => s.tray === 0)!, "PLA").filaments;
     expect(spoolClash(redOnRight, petg, nozzle)).toBeNull();
     const blueOnLeft = withSpool([], h2c, spools.find((s) => s.tray === 4)!, "PLA").filaments;
-    expect(spoolClash(blueOnLeft, petg, nozzle)).toBe("PLA and PETG can't share the left nozzle: one nozzle prints one kind of filament.");
+    expect(spoolClash(blueOnLeft, petg, nozzle)).toMatch(/^PLA and PETG share the left nozzle\. /);
     expect(materialOfSpool(petg)).toBe("PETG");
   });
 

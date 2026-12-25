@@ -83,8 +83,8 @@ export function materialOfSpool(spool: Pick<Spool, "type">): string | null {
 }
 
 /**
- * Why a spool can't join the plate's filaments: it would put two kinds of filament on one nozzle or toolhead.
- * Null when it can (or it is already one of them).
+ * A word of warning when a spool joins the plate's filaments: it puts two kinds of filament on one nozzle or
+ * toolhead. It may (the slicer purges between them). Null when it is one kind per nozzle (or already on the plate).
  */
 export function spoolClash(filaments: readonly PlateFilament[], spool: Spool, nozzleName: (index: number) => string): string | null {
   if (slotOfSpool(filaments, spool) || spool.extruder === null) return null;
@@ -175,8 +175,8 @@ export function startFilaments(printer: Printer, material: string, parts: readon
   const loadedOf = (m: string) => spools.filter((sp) => sameMaterial(sp, m)).length;
   const ordered = [...all].sort((a, b) => loadedOf(a.material) - loadedOf(b.material) || Number(b.material === material) - Number(a.material === material));
   for (const part of ordered) {
-    // Never two kinds of filament on one nozzle.
-    const spool = nearestSpool(spools, part.material, part.colourHex, (sp) => !spoolClash(filaments, sp, String));
+    // One kind of filament per nozzle when the spools allow it; else any spool of the material.
+    const spool = nearestSpool(spools, part.material, part.colourHex, (sp) => !spoolClash(filaments, sp, String)) ?? nearestSpool(spools, part.material, part.colourHex);
     if (!spool) continue;
     const next = withSpool(filaments, printer, spool, part.material);
     filaments = next.filaments;

@@ -11,8 +11,8 @@ import { Select, Swatch } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PlateView, PrinterView, SendInput, SendResult } from "@shared/api";
 import { formatDuration, formatGrams } from "@shared/format";
-import { H2_NOZZLE_NAMES, nozzleChoices, plateSize, sendProblem } from "@shared/nozzles";
-import { mixupWords, nozzleMixup } from "@shared/plate-filaments";
+import { nozzleChoices, plateSize, sendProblem } from "@shared/nozzles";
+
 import { family } from "@shared/tray-match";
 
 import { ensurePrinterPicture } from "../plates/printer-picture";
@@ -127,11 +127,7 @@ export function SendOptionsDialog({
   const hotends = h2c ? rows.map((r) => (r.chosen ? { side: r.chosen.side, hotend: r.chosen.id } : null)) : undefined;
   const options = sendInputFor(lines, { bedLevelling, flowCali, timelapse }, plate.extruder, hotends);
   const noHotend = h2c && rows.some((r) => r.options.length > 0 && !r.chosen);
-  // The server's own check, word for word, for the nozzle it will print with.
-  // Kinds of filament may mix on a plate, but never on one nozzle.
-  const mixup = h2c && hotends ? nozzleMixup(lines.map((l) => l.filament), hotends.map((h) => h?.side ?? null)) : null;
   const blocker =
-    (mixup ? mixupWords(mixup, `the ${H2_NOZZLE_NAMES[mixup.extruder]?.toLowerCase() ?? "same nozzle"}`) : null) ??
     (printer && plate.extruder !== undefined && !reslice && !h2c
       ? sendProblem(printer, { extruder: options.extruder ?? plate.extruder, nozzle: plate.nozzle, reach: plate.reach }, lines[0]?.tray ?? null, live)
       : null);

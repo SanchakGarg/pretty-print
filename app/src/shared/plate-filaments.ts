@@ -59,7 +59,7 @@ export function clampColour(colour: ColourPaint | undefined, count: number): Col
 
 /**
  * The first nozzle or toolhead that would print two kinds of filament (PLA and PETG), or null when none
- * would: one nozzle prints one kind. `extruders[i]` is filament i's nozzle (null: not tied to one yet).
+ * would. Allowed (the slicer purges between them), but worth a word: the two kinds stick to each other badly. `extruders[i]` is filament i's nozzle (null: not tied to one yet).
  */
 export function nozzleMixup(filaments: ReadonlyArray<Pick<PlateFilament, "material">>, extruders: ReadonlyArray<number | null | undefined>): { extruder: number; materials: string[] } | null {
   const kinds = new Map<number, string[]>();
@@ -75,5 +75,6 @@ export function nozzleMixup(filaments: ReadonlyArray<Pick<PlateFilament, "materi
   return null;
 }
 
-/** "PLA and PETG can't share the left nozzle: one nozzle prints one kind of filament." */
-export const mixupWords = (m: { materials: string[] }, where: string) => `${m.materials.join(" and ")} can't share ${where}: one nozzle prints one kind of filament.`;
+/** "PLA and PETG share the left nozzle. …": a warning, never a reason to stop. */
+export const mixupWords = (m: { materials: string[] }, where: string) =>
+  `${m.materials.join(" and ")} share ${where}. Different kinds don't stick to each other well: fine for supports, weak where the parts must hold together.`;
