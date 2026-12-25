@@ -1,4 +1,4 @@
-import { clampColour, filamentsOf, mixupWords, nozzleMixup, plateSlotsUsed } from "@shared/plate-filaments";
+import { clampColour, filamentsOf, mixupWords, nozzleMixup, nozzlesOf, plateSlotsUsed } from "@shared/plate-filaments";
 import { TransactionRollbackError, and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { getLink } from "@server/bambu/monitor";
@@ -14,7 +14,7 @@ import { extruderAreasFor, reachOfSlice } from "@server/reach";
 import { SlicerError, catalogue, slicePlate, type SliceRequest, sliceProgress, slicerHealth } from "@server/slicer";
 import type { NewPlateInput, Person, PlateDetail, PlateFilament, PlateView, SendInput, SlicingView } from "@shared/api";
 import { colourOf } from "@shared/filaments";
-import { nozzleCount, nozzleLabel } from "@shared/nozzles";
+import { colourPaintAllowed, nozzleCount, nozzleLabel } from "@shared/nozzles";
 import { machineFor, reportedSizes, reportsNozzleOf, sameSize, sizesOf } from "@shared/nozzle-sizes";
 import { stemOf, tidyPlateName, uniqueNames } from "@shared/plate-name";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -315,12 +315,12 @@ export const heldBy = (plate: { objects: ReadonlyArray<Pick<PlateObject, "partId
 export const MAX_FILAMENTS = 16;
 
 /** Why a plate with several colours cannot go to this printer. */
-const ONE_COLOUR_ONLY = "Only a printer with several nozzles or toolheads can print a plate in more than one colour.";
+const ONE_COLOUR_ONLY = "Only a printer with an AMS, or with several nozzles or toolheads, can print a plate in more than one colour.";
 
 /**
  * A plate's filaments as they are stored, or null when the plate names none: slot 1 must be the plate's own
  * material, profile and colour (they fill the plate's single-colour fields), every colour must be a real
- * one, and more than one needs a printer with several nozzles or toolheads.
+ * one, and more than one needs an AMS or several nozzles or toolheads (one nozzle: all one kind of filament).
  */
 export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "filament" | "colourName" | "filamentPreset" | "filaments">): PlateFilament[] | null {
   const list = input.filaments;
@@ -331,9 +331,10 @@ export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "fil
     throw new HttpError(400, "The first colour of the plate does not match the plate's own filament. Pick it again.");
   }
   if (list.length > 1 && !canPaintColour(printer)) throw new HttpError(409, ONE_COLOUR_ONLY, { filaments: ONE_COLOUR_ONLY });
-  // Kinds of filament may mix on a plate, but never on one nozzle or toolhead.
-  const mixup = nozzleMixup(list, list.map((f) => f.extruder));
-  if (mixup) throw new HttpError(409, mixupWords(mixup, `the ${nozzleLabel({ link: linkKindOf(printer) }, mixup.extruder, 2).toLowerCase().replace(/^t(\d)/, "T$1")}`));
+  // Kinds of filament may mix on a plate, but never on one nozzle or toolhead; one nozzle prints one kind.
+  const one = nozzlesOfPrinter(printer) < 2;
+  const mixup = nozzleMixup(list, nozzlesOf(list, one));
+  if (mixup) throw new HttpError(409, mixupWords(mixup, one ? "one nozzle" : `the ${nozzleLabel({ link: linkKindOf(printer) }, mixup.extruder, 2).toLowerCase().replace(/^t(\d)/, "T$1")}`));
   return list.map((f, i) => {
     // A colour from the list gives its own hex; any other keeps the one it came with (a spool's own colour).
     const known = colourOf(f.material, f.colourName);
@@ -342,10 +343,14 @@ export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "fil
   });
 }
 
-/** True when the printer has several nozzles or toolheads (an H2C, a U1): the only ones that paint colour. */
+const lookFor = (printer: Printer) => ({ link: linkKindOf(printer), look: printer.look ?? lookOf(printer.brand, printer.model) });
+
+/** How many nozzles or toolheads the printer has. */
+const nozzlesOfPrinter = (printer: Printer) => nozzleCount(lookFor(printer), getLink(printer.id)?.state);
+
+/** True when the printer can print a plate in several colours: an AMS (one kind of filament) or several nozzles or toolheads. */
 export function canPaintColour(printer: Printer): boolean {
-  const live = getLink(printer.id)?.state;
-  return nozzleCount({ link: linkKindOf(printer), look: printer.look ?? lookOf(printer.brand, printer.model) }, live) >= 2;
+  return colourPaintAllowed(lookFor(printer), getLink(printer.id)?.state);
 }
 
 /**

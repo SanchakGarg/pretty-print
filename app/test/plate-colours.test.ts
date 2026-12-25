@@ -21,6 +21,7 @@ beforeAll(async () => {
 const printer = (brand: string, model: string, link = "bambu") => ({ id: `fake-${model}`, brand, model, link, look: null, name: model }) as never;
 const H2C = () => printer("Bambu Lab", "H2C");
 const P2S = () => printer("Bambu Lab", "P2S");
+const A1 = () => printer("Bambu Lab", "A1 mini");
 
 const fil = (colourName: string, over: Partial<PlateFilament> = {}): PlateFilament => ({ material: "PLA", colourName, colourHex: "#000000", profile: "Bambu PLA Basic", tray: null, extruder: null, ...over });
 const own = { filament: "PLA", colourName: "Black", filamentPreset: "Bambu PLA Basic" } as const;
@@ -35,8 +36,14 @@ describe("checkFilaments", () => {
     expect(list).toHaveLength(2);
     expect(list[1]!.colourHex).not.toBe("#000000");
   });
-  it("turns several colours away on one nozzle", () => {
-    expect(() => plates.checkFilaments(P2S(), { ...own, filaments: [fil("Black"), fil("Red")] })).toThrow(/several nozzles/);
+  it("keeps several colours of one kind on one nozzle with an AMS", () => {
+    expect(plates.checkFilaments(P2S(), { ...own, filaments: [fil("Black"), fil("Red")] })).toHaveLength(2);
+  });
+  it("turns two kinds away on one nozzle, whichever trays they are in", () => {
+    expect(() => plates.checkFilaments(P2S(), { ...own, filaments: [fil("Black", { tray: 0 }), fil("Black", { material: "PETG", tray: 1 })] })).toThrow(/one nozzle/);
+  });
+  it("turns several colours away on one nozzle with no AMS", () => {
+    expect(() => plates.checkFilaments(A1(), { ...own, filaments: [fil("Black"), fil("Red")] })).toThrow(/several nozzles/);
   });
   it("wants the first colour to be the plate's own", () => {
     expect(() => plates.checkFilaments(H2C(), { ...own, filaments: [fil("Red"), fil("Black")] })).toThrow(/first colour/);
@@ -49,8 +56,11 @@ describe("checkPaint", () => {
     expect(kept!.paint.colour).toEqual({ base: 1, slots: { 2: [4, 5] } });
     expect(kept!.paint.enforce).toEqual([1]);
   });
-  it("refuses painted colour on one nozzle", () => {
-    expect(() => plates.checkPaint(P2S(), [part({ base: 1, slots: { "2": [4] } })], 2)).toThrow(/several nozzles/);
+  it("keeps painted colour on one nozzle with an AMS", () => {
+    expect(plates.checkPaint(P2S(), [part({ base: 1, slots: { "2": [4] } })], 2)[0]!.paint.colour).toEqual({ base: 1, slots: { 2: [4] } });
+  });
+  it("refuses painted colour on one nozzle with no AMS", () => {
+    expect(() => plates.checkPaint(A1(), [part({ base: 1, slots: { "2": [4] } })], 2)).toThrow(/several nozzles/);
   });
   it("stores the plain part without a colour", () => {
     expect(plates.checkPaint(P2S(), [part({ base: 1, slots: {} })], 1)[0]!.paint).toEqual({ enforce: [1], block: [] });

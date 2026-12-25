@@ -96,8 +96,10 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
     );
     if (trouble) throw new HttpError(409, several ? `${trouble} (colour ${i + 1})` : trouble);
   }
-  const mixup = map ? nozzleMixup(picked, map) : null;
-  if (mixup) throw new HttpError(409, mixupWords(mixup, `the ${nozzleLabel(view, mixup.extruder, 2).toLowerCase().replace(/^t(\d)/, "T$1")}`));
+  // One nozzle fed by an AMS prints one kind of filament in any colours; several keep one kind each.
+  const one = nozzleCount(view, link.state) < 2;
+  const mixup = map ? nozzleMixup(picked, one ? map.map(() => 0) : map) : null;
+  if (mixup) throw new HttpError(409, mixupWords(mixup, one ? "one nozzle" : `the ${nozzleLabel(view, mixup.extruder, 2).toLowerCase().replace(/^t(\d)/, "T$1")}`));
   // Sliced for another nozzle than the one chosen: slice it again for that one, and send once it is ready.
   if (reslice) {
     await resliceForSend(plate, { ...options, extruder }, filaments);
