@@ -16,6 +16,7 @@ import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
 import { BedCanvas } from "./bed-canvas";
 import { keepOnBed, troubles, type Placed, type Trouble } from "./layout";
+import { ScaleHandles } from "./handles";
 import { Rings } from "./rings";
 import { Thing, type Hit } from "./thing";
 import type { Tool } from "./tools";
@@ -86,6 +87,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const [bend, setBend] = useState(BEND.start);
   // Scale keeps its proportions until unlocked; it stays as you left it from one object to the next.
   const [even, setEven] = useState(true);
+  // While a scale handle is pulled: the size it has reached.
+  const [liveScale, setLiveScale] = useState<Vec3 | null>(null);
   // While painting: 1, 2, 3 pick the tool; [ and ] make the brush (or the bend) smaller or bigger.
   useEffect(() => {
     if (!painting) return;
@@ -257,6 +260,9 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             onPaint={(paint) => onPaint(partId, paint)}
           />
         ))}
+        {chosen && tool === "scale" && (
+          <ScaleHandles key={chosen.copy.id} placed={chosen} pivot={pivot} even={even} onLive={setLiveScale} onScaled={(scale) => onScale(chosen.copy.id, scale)} />
+        )}
         {chosen && tool === "turn" && <Rings key={chosen.copy.id} placed={chosen} pivot={pivot} turning={turning} onAngle={(degrees, rotation) => setAngle(degrees === null ? null : { degrees, rotation: rotation ?? null })} onTurned={(rotation) => onTurn(chosen.copy.id, rotation)} />}
       </BedCanvas>
 
@@ -281,7 +287,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
       )}
 
       {tool === "scale" && chosen && (
-        <ScalePanel placed={chosen} bed={bed} even={even} onEven={setEven} onScale={(scale) => onScale(chosen.copy.id, scale)} onDone={() => onTool(null)} />
+        <ScalePanel placed={chosen} live={liveScale} bed={bed} even={even} onEven={setEven} onScale={(scale) => onScale(chosen.copy.id, scale)} onDone={() => onTool(null)} />
       )}
 
       {tool === "paint" && (
@@ -596,6 +602,7 @@ const fitScale = (k: number) => Math.min(SCALE.max, Math.max(SCALE.min, Math.rou
  */
 function ScalePanel({
   placed,
+  live,
   bed,
   even,
   onEven,
@@ -603,13 +610,15 @@ function ScalePanel({
   onDone,
 }: {
   placed: Placed;
+  /** The size while a handle is pulled. */
+  live: Vec3 | null;
   bed: PrinterBed;
   even: boolean;
   onEven: (even: boolean) => void;
   onScale: (scale: Vec3) => void;
   onDone: () => void;
 }) {
-  const scale = placed.pose.scale ?? ([1, 1, 1] as Vec3);
+  const scale = live ?? placed.pose.scale ?? ([1, 1, 1] as Vec3);
   const raw = placed.model.bounds.size;
   const sizes = raw.map((n, i) => n * scale[i]!) as Vec3;
   const onBed = placed.transform.world.size;
@@ -627,10 +636,11 @@ function ScalePanel({
           type="button"
           aria-pressed={even}
           onClick={() => onEven(!even)}
-          title={even ? "Sides grow together. Click to size each one on its own." : "Each side on its own. Click to keep the proportions."}
-          className={`flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[0.74rem] font-semibold transition-colors ${even ? "bg-flame-wash shadow-[inset_0_-2px_0_var(--color-flame)]" : "text-quiet hover:bg-text/[0.06] hover:text-text"}`}
+          title={even ? "Uniform: every side grows together. Click to unlock and size each side on its own." : "Unlocked: each side on its own. Click to lock the proportions."}
+          className={`flex items-center gap-1.5 rounded-[9px_4px_8px_5px/5px_8px_4px_9px] px-2 py-1 text-[0.78rem] font-semibold transition-colors ${even ? "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]" : "text-quiet shadow-[inset_0_0_0_1.5px_var(--color-rule)] hover:bg-text/[0.06] hover:text-text"}`}
         >
-          {even ? "Proportions locked" : "Each side free"}
+          <PixelIcon name={even ? "lock" : "unlock"} size={16} />
+          Uniform
         </button>
       </div>
 
@@ -655,6 +665,10 @@ function ScalePanel({
           ))}
         </div>
       )}
+
+      <p className="text-[0.76rem] text-quiet max-sm:hidden">
+        Or pull a handle: white sizes every side. Steps of 5%; hold Shift for 1%.
+      </p>
 
       <p className="tnum text-[0.76rem] text-quiet">
         On the bed: {Math.round(onBed[0])} × {Math.round(onBed[1])} × {Math.round(onBed[2])} mm
