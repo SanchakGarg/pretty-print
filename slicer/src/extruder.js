@@ -15,16 +15,43 @@ export const nozzleCountOf = (machineConfig) => asList(machineConfig?.nozzle_dia
 /**
  * What a slice needs to honour the chosen nozzle:
  *   filaments  the list to load: for Orca padded so slot extruder+1 exists;
- *   slot       the filament slot every object takes (its `extruder` metadata);
+ *   order      for each loaded filament, which of the asked-for filaments it is (their per-slot overrides follow);
+ *   slotOf     the loaded slot a requested slot (counted from 1) ends up in; the objects' `extruder` and paint use it;
+ *   slot       the filament slot every object takes (its `extruder` metadata), when one nozzle was chosen;
  *   overrides  extra process keys;
  *   plate      plate-level settings for the input 3MF (Bambu Studio's manual filament map).
  *   machine    keys to change on the machine preset: the size of each nozzle as the printer reports it,
  *              when they are not all one size (see nozzleSizesOverride).
  * Unchanged when nothing is chosen or the machine has one nozzle.
+ *
+ * `filamentMap` (several filaments on a machine with several nozzles): per requested slot, the printer's own
+ * nozzle or toolhead index (H2: 0 right, 1 left; toolchanger: 0 is T1). Bambu Studio is told the map (manual);
+ * for Orca the filament list is built by toolhead, so slot n is loaded in toolhead filamentMap[n-1].
+ * A map with a single filament is ignored: `extruder` does that job.
  */
-export function extruderPlan({ extruder, filaments, machineConfig, engine, nozzles }) {
+export function extruderPlan({ extruder, filamentMap, filaments, machineConfig, engine, nozzles }) {
   const machine = nozzleSizesOverride(machineConfig, nozzles, engine);
-  const none = { filaments, slot: 1, overrides: {}, plate: null, machine };
+  const keep = filaments.map((_, i) => i);
+  const none = { filaments, order: keep, slotOf: (n) => n, slot: 1, overrides: {}, plate: null, machine };
+  if (Array.isArray(filamentMap) && filaments.length > 1) {
+    const count = nozzleCountOf(machineConfig);
+    const map = filaments.map((_, i) => {
+      const n = Number(filamentMap[i]);
+      return Number.isInteger(n) && n >= 0 && n < count ? n : 0;
+    });
+    if (count < 2) return none;
+    if (engine === "orca") {
+      const size = Math.max(...map) + 1;
+      // The first requested filament on a toolhead is the one loaded there; a toolhead nobody uses repeats filament 1.
+      const order = Array.from({ length: size }, (_, tool) => {
+        const found = map.indexOf(tool);
+        return found >= 0 ? found : 0;
+      });
+      return { filaments: order.map((o) => filaments[o]), order, slotOf: (n) => (map[n - 1] ?? 0) + 1, slot: 1, overrides: {}, plate: null, machine };
+    }
+    const maps = map.map((i) => BAMBU_FILAMENT_MAP[i] ?? "1").join(" ");
+    return { ...none, plate: { filament_map_mode: "Manual", filament_maps: maps } };
+  }
   if (extruder === null || extruder === undefined) return none;
   const index = Number(extruder);
   const count = nozzleCountOf(machineConfig);
@@ -33,10 +60,31 @@ export function extruderPlan({ extruder, filaments, machineConfig, engine, nozzl
   if (engine === "orca") {
     // Slot N must exist: repeat the plate's filament so the one it uses is the Nth.
     const padded = Array.from({ length: index + 1 }, (_, i) => filaments[i] ?? filaments[0]);
-    return { filaments: padded, slot: index + 1, overrides: {}, plate: null, machine };
+    const order = padded.map((_, i) => (filaments[i] !== undefined ? i : 0));
+    return { filaments: padded, order, slotOf: () => index + 1, slot: index + 1, overrides: {}, plate: null, machine };
   }
   // Bambu Studio keeps the map per plate (model_settings.config), which wins over the process preset.
-  return { filaments, slot: 1, overrides: {}, plate: { filament_map_mode: "Manual", filament_maps: BAMBU_FILAMENT_MAP[index] ?? "1" }, machine };
+  return { ...none, plate: { filament_map_mode: "Manual", filament_maps: BAMBU_FILAMENT_MAP[index] ?? "1" } };
+}
+
+/**
+ * A part's paint with its colour slots put through `slotOf` (requested slot -> loaded slot), and the slot its
+ * whole part prints in. Slots that end up the same are joined; the base slot is never painted over itself.
+ * Answers { paint, filament }: paint for writePlate3mf, filament the object's `extruder`.
+ */
+export function remapPaint(paint, slotOf, count) {
+  const clamp = (n) => Math.max(1, Math.min(count, Number(n) || 1));
+  const colour = paint?.colour;
+  const filament = slotOf(clamp(colour?.base ?? 1));
+  if (!colour || typeof colour.slots !== "object" || !colour.slots) return { paint, filament };
+  const slots = {};
+  for (const [from, tris] of Object.entries(colour.slots)) {
+    if (!Array.isArray(tris) || tris.length === 0) continue;
+    const to = slotOf(clamp(from));
+    if (to === filament) continue;
+    slots[to] = (slots[to] ?? []).concat(tris);
+  }
+  return { paint: { ...paint, colour: { base: filament, slots } }, filament };
 }
 
 /**

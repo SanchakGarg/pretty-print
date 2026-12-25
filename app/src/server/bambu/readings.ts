@@ -1,4 +1,4 @@
-import type { NozzleReading, PrinterState } from "@shared/printer-state";
+import type { HotendReading, NozzleReading, PrinterState } from "@shared/printer-state";
 
 /*
  * Reading the parts of a printer's report that newer firmware moved or
@@ -104,7 +104,25 @@ export function nozzlesOf(print: Json): NozzleReading[] {
   return out.sort((a, b) => a.id - b.id);
 }
 
-export type Readings = Required<Pick<PrinterState, "nozzleTemp" | "nozzleTarget" | "bedTemp" | "bedTarget" | "chamberTemp" | "chamberTarget" | "nozzles" | "activeNozzle">>;
+/**
+ * Every hotend in device.nozzle.info[], not only the two on the carriages: ids 0 (right) and 1 (left) are
+ * mounted, any other id is one waiting in the H2C's nozzle rack. Entries without an id are skipped.
+ */
+export function hotendsOf(print: Json): HotendReading[] {
+  const info = dig(print, "device", "nozzle", "info");
+  if (!Array.isArray(info)) return [];
+  const out: HotendReading[] = [];
+  for (const entry of info) {
+    if (!isObject(entry)) continue;
+    const id = num(entry.id);
+    if (id === null || !Number.isInteger(id) || id < 0 || out.some((h) => h.id === id)) continue;
+    const type = typeof entry.type === "string" && entry.type.trim() !== "" ? entry.type.trim() : null;
+    out.push({ id, diameter: sizeOf(entry.diameter), type, wear: num(entry.wear), mounted: id === 0 || id === 1 ? id : null });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+export type Readings = Required<Pick<PrinterState, "nozzleTemp" | "nozzleTarget" | "bedTemp" | "bedTarget" | "chamberTemp" | "chamberTarget" | "nozzles" | "activeNozzle" | "hotends">>;
 
 /**
  * Every temperature the report has, the packed new places first and the
@@ -127,6 +145,7 @@ export function readingsOf(print: Json): Readings {
     chamberTarget: chamber ? chamber.target : null,
     nozzles,
     activeNozzle,
+    hotends: hotendsOf(print),
   };
 }
 

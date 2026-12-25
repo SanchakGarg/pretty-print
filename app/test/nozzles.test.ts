@@ -4,7 +4,6 @@ import { nozzleDiametersOf, nozzlesOf, readingsOf, keepBothNozzles } from "@serv
 import { bestNozzle, nozzleChoices, sendProblem, sendTarget, sizeProblem } from "@shared/nozzles";
 import { sameFamily } from "@shared/tray-match";
 import type { AmsTray, PrinterState } from "@shared/printer-state";
-// @ts-expect-error plain JS in the slicer service
 import { extruderPlan } from "../../slicer/src/extruder.js";
 
 const pack = (now: number, target: number) => target * 65536 + now;

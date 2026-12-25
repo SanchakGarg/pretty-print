@@ -11,7 +11,6 @@ import { loadedSizes, nozzleBlock, nozzleChoices, sendProblem } from "@shared/no
 import { DEFAULT_SETTINGS } from "@shared/print-settings";
 import type { AmsTray, PrinterState } from "@shared/printer-state";
 
-// @ts-expect-error plain JS in the slicer service
 import { nozzleSizesOverride } from "../../slicer/src/extruder.js";
 // @ts-expect-error plain JS in the slicer service
 import { extruderAreasOf } from "../../slicer/src/presets.js";

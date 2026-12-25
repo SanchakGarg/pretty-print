@@ -208,7 +208,18 @@ export class PretendLink extends PrinterLink {
           state: 0x02 | (this.active << 4),
           info: [0, 1].map((id) => ({ id, temp: pack(this.temps.nozzles[id] ?? 25, this.targets.nozzles[id] ?? 0) })),
         },
-        nozzle: { info: [0, 1].map((id) => ({ id, diameter: this.shape.nozzle, type: "HS" })) },
+        nozzle: {
+          info: [
+            ...[0, 1].map((id) => ({ id, diameter: this.shape.nozzle, type: "HS" })),
+            // The H2C's nozzle rack. The ids and field names here are a guess: not yet confirmed from a real H2C.
+            ...[
+              { id: 16, diameter: 0.4, type: "HS" },
+              { id: 17, diameter: 0.6, type: "HS" },
+              { id: 18, diameter: 0.4, type: "HH01" },
+              { id: 19, diameter: 0.6, type: "HH01" },
+            ],
+          ],
+        },
         bed: { info: { temp: pack(this.temps.bed, this.targets.bed) } },
         ctc: { info: { temp: Math.round(this.temps.chamber) } },
       };

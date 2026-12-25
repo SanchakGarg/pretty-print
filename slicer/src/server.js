@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 
 import { runCli, cliVersion } from "./cli.js";
 import { ENGINES, listCatalogue, listPresets, materializePreset, presetsFor, reloadPresets, resolvePreset } from "./presets.js";
-import { extruderPlan } from "./extruder.js";
+import { extruderPlan, remapPaint } from "./extruder.js";
 import { createProgress, createTiming } from "./progress.js";
 import { readSliceInfo } from "./threemf.js";
 import { moved, movement, readArranged } from "./arrange.js";
@@ -261,12 +261,14 @@ async function slicePlate(body, job) {
   const arrange = body.arrange !== false;
   const engine = engineOf(body);
   // A chosen nozzle or toolhead: which filament slot the objects take, and what else it needs.
-  const plan = extruderPlan({ extruder: body.extruder, filaments: asked, machineConfig: resolvePreset(body.machine, engine), engine, nozzles: body.nozzles });
+  const plan = extruderPlan({ extruder: body.extruder, filamentMap: body.filamentMap, filaments: asked, machineConfig: resolvePreset(body.machine, engine), engine, nozzles: body.nozzles });
   const filaments = plan.filaments;
   // Parallel to the filaments asked for; a padded slot (Orca, chosen nozzle) repeats the first one's.
-  const filamentOverrides = Array.isArray(body.filamentOverrides)
+  const asOverrides = Array.isArray(body.filamentOverrides)
     ? body.filamentOverrides.map((o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {}))
     : [];
+  // Parallel to the filaments loaded (plan.order says which asked-for filament each is).
+  const filamentOverrides = plan.order.map((o) => asOverrides[o] ?? asOverrides[0] ?? {});
 
   const work = path.join(WORK_DIR, `slice-${crypto.randomUUID()}`);
   fs.mkdirSync(work, { recursive: true });
@@ -276,7 +278,13 @@ async function slicePlate(body, job) {
     // Copies stacked on one spot have to be spread out, whatever the caller asked.
     const spread = arrange || copies.some((c, i) => c > 1 && !spots[i]);
     const chosen = body.extruder !== null && body.extruder !== undefined && plan.slot > 1 ? plan.slot : null;
-    const slots = objects.map((o) => chosen ?? Math.max(1, Math.min(filaments.length, Number(o.filament) || 1)));
+    // Each object's base slot and painted colours, in the slots really loaded.
+    const perObject = objects.map((o) => {
+      const base = remapPaint({ ...o.paint, colour: o.paint?.colour ?? { base: o.filament ?? 1, slots: {} } }, plan.slotOf, asked.length);
+      return chosen ? { paint: o.paint, filament: chosen } : base;
+    });
+    const slots = perObject.map((p) => p.filament);
+    const usedSlots = new Set(perObject.flatMap((p) => [p.filament, ...Object.keys(chosen ? {} : (p.paint?.colour?.slots ?? {})).map(Number)]));
     const overrides = { ...(body.overrides && typeof body.overrides === "object" ? body.overrides : {}), ...plan.overrides };
 
     const plateObjects = objects.flatMap((o, i) => {
@@ -287,7 +295,7 @@ async function slicePlate(body, job) {
         mesh,
         name: copies[i] > 1 ? `${o.name ?? `object ${i + 1}`} (${k + 1})` : o.name,
         transform: spots[i] ? spots[i][k] : o.transform,
-        paint: o.paint,
+        paint: perObject[i].paint,
         filament: slots[i],
       }));
     });
@@ -302,13 +310,13 @@ async function slicePlate(body, job) {
       "--arrange", spread ? "1" : "0",
       "--ensure-on-bed",
       "--load-settings", `${materializePreset(body.machine, plan.machine, engine)};${materializePreset(body.process, overrides, engine)}`,
-      "--load-filaments", filaments.map((f, i) => materializePreset(f, filamentOverrides[i] ?? filamentOverrides[0] ?? {}, engine)).join(";"),
+      "--load-filaments", filaments.map((f, i) => materializePreset(f, filamentOverrides[i], engine)).join(";"),
       ...bedArgs(engine, body.bedType ?? ESTIMATE_DEFAULTS.bedType),
       "--slice", "0",
       "--outputdir", work,
       "--export-3mf", "plate.3mf",
     ];
-    if (new Set(slots).size > 1) args.push("--allow-multicolor-oneplate");
+    if (usedSlots.size > 1) args.push("--allow-multicolor-oneplate");
     args.push(input);
 
     const run = await runCli(args, { cwd: work, timeoutMs: 30 * 60_000, onOutput: (l) => job.progress.feed(l), engine });

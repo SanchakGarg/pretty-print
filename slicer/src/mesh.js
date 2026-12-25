@@ -13,6 +13,7 @@
  */
 import fs from "node:fs";
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
+import { colourByTriangle, encodeColourState } from "./paint.js";
 
 // ---------------------------------------------------------------------------
 // Reading
@@ -249,8 +250,9 @@ const xmlEscape = (s) => String(s).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">
  * Plate objects → a plain 3MF the CLI loads as models.
  *
  * Each object: { mesh, name, transform?: number[16] column-major, mm, Z up,
- * paint?: { enforce?: number[], block?: number[] } (canonical triangle indices),
- * filament?: 1-based AMS slot }. Transforms are baked into the vertices, so
+ * paint?: { enforce?: number[], block?: number[], colour?: { slots: { "2": number[] } } } (canonical
+ * triangle indices; colour is painted filament slots, written as paint_color),
+ * filament?: 1-based filament slot the whole object prints in (its `extruder`) }. Transforms are baked into the vertices, so
  * placement survives loading whatever the loader thinks of build-item matrices.
  *
  * The CLI refuses --load-filament-ids and --clone-objects for 3MF input, so
@@ -266,6 +268,8 @@ export function writePlate3mf(objects, plate = null) {
     const paint = new Map();
     for (const t of object.paint?.enforce ?? []) paint.set(t, PAINT.enforce);
     for (const t of object.paint?.block ?? []) paint.set(t, PAINT.block); // a blocker wins
+    // Painted colours: a triangle may have a support paint and a colour at once.
+    const colours = new Map([...colourByTriangle(object.paint?.colour)].map(([t, slot]) => [t, encodeColourState(slot)]));
 
     const vxml = [];
     for (let i = 0; i < vertices.length; i += 3) {
@@ -278,8 +282,9 @@ export function writePlate3mf(objects, plate = null) {
     for (let t = 0; t < triangles.length / 3; t++) {
       const [a, b, c] = [triangles[t * 3], triangles[t * 3 + 1], triangles[t * 3 + 2]];
       const p = paint.get(t);
+      const k = colours.get(t);
       const [v2, v3] = det < 0 ? [c, b] : [b, c];
-      txml.push(`<triangle v1="${a}" v2="${v2}" v3="${v3}"${p ? ` paint_supports="${p}"` : ""}/>`);
+      txml.push(`<triangle v1="${a}" v2="${v2}" v3="${v3}"${p ? ` paint_supports="${p}"` : ""}${k ? ` paint_color="${k}"` : ""}/>`);
     }
     parts.push(
       `<object id="${index + 1}" type="model" name="${xmlEscape(object.name ?? `object ${index + 1}`)}"><mesh><vertices>${vxml.join("")}</vertices><triangles>${txml.join("")}</triangles></mesh></object>`,
