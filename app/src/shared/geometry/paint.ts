@@ -1,4 +1,5 @@
 import type { BufferGeometry } from "three";
+import { triangleNeighbours } from "./coplanar";
 import type { Vec3 } from "./types";
 
 /*
@@ -14,6 +15,8 @@ export const PAINT_BLOCK = 2;
 
 export type SupportPaint = { enforce: number[]; block: number[] };
 export type PaintBrush = "enforce" | "block" | "erase";
+/** How a stroke picks triangles: a circle on the side you see, a sphere right through, or a fill out to sharp edges. */
+export type PaintShape = "circle" | "sphere" | "fill";
 
 export const EMPTY_PAINT: SupportPaint = { enforce: [], block: [] };
 
@@ -102,6 +105,53 @@ export function paintSphere(
       const nz = ux * vy - uy * vx;
       if (nx * (eye[0] - c[t * 3]) + ny * (eye[1] - c[t * 3 + 1]) + nz * (eye[2] - c[t * 3 + 2]) <= 0) continue;
     }
+    mask[t] = value;
+    changed = true;
+  }
+  return changed;
+}
+
+const fillCache = new WeakMap<BufferGeometry, { seed: number; angle: number; triangles: Uint32Array }>();
+
+/**
+ * The surface a fill takes from `seed`: triangles joined by an edge, each
+ * turned no more than `maxAngleDeg` from the neighbour it was reached from,
+ * so a fill follows a gentle curve but stops at a sharp edge. The last answer
+ * per geometry is kept, so hovering over one triangle costs nothing.
+ */
+export function fillRegion(geometry: BufferGeometry, seed: number, maxAngleDeg: number): Uint32Array {
+  const last = fillCache.get(geometry);
+  if (last && last.seed === seed && last.angle === maxAngleDeg) return last.triangles;
+  const { normals, areas, neighbours } = triangleNeighbours(geometry);
+  if (seed < 0 || seed >= areas.length) return new Uint32Array(0);
+  const cos = Math.cos((maxAngleDeg * Math.PI) / 180) - 1e-9;
+  const seen = new Uint8Array(areas.length);
+  const members: number[] = [];
+  const stack = [seed];
+  seen[seed] = 1;
+  while (stack.length) {
+    const t = stack.pop()!;
+    members.push(t);
+    // A sliver with no normal still fills, but nothing spreads through it.
+    if (areas[t] === 0) continue;
+    for (const n of neighbours[t]!) {
+      if (seen[n] || areas[n] === 0) continue;
+      const dot = normals[t * 3]! * normals[n * 3]! + normals[t * 3 + 1]! * normals[n * 3 + 1]! + normals[t * 3 + 2]! * normals[n * 3 + 2]!;
+      if (dot < cos) continue;
+      seen[n] = 1;
+      stack.push(n);
+    }
+  }
+  const triangles = Uint32Array.from(members);
+  fillCache.set(geometry, { seed, angle: maxAngleDeg, triangles });
+  return triangles;
+}
+
+/** Fill from `seed` (see `fillRegion`) with `value`. Returns true if anything changed. */
+export function paintFill(geometry: BufferGeometry, mask: Uint8Array, value: number, seed: number, maxAngleDeg: number): boolean {
+  let changed = false;
+  for (const t of fillRegion(geometry, seed, maxAngleDeg)) {
+    if (t >= mask.length || mask[t] === value) continue;
     mask[t] = value;
     changed = true;
   }

@@ -8,7 +8,7 @@ import { anchorFor, isMenuKey, movedFar, type Point } from "@client/ui/context-m
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { Select } from "@client/ui/select";
 import { regionAt, type FlatRegion } from "@shared/geometry/coplanar";
-import { PAINT_BLOCK, PAINT_ENFORCE, brushValue, maskToPaint, paintSphere, paintToMask, paintedPositions, type PaintBrush, type SupportPaint } from "@shared/geometry/paint";
+import { PAINT_BLOCK, PAINT_ENFORCE, brushValue, fillRegion, maskToPaint, paintFill, paintSphere, paintToMask, paintedPositions, type PaintBrush, type PaintShape, type SupportPaint } from "@shared/geometry/paint";
 import { layFlatRotation, placeModel } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
 import { plateReach } from "@shared/geometry/reach";
@@ -22,6 +22,9 @@ import type { Tool } from "./tools";
 
 const SIZES = { small: 1.5, medium: 4, big: 10 };
 type BrushSize = keyof typeof SIZES;
+/** How far a fill may bend from one triangle to the next, in degrees. */
+const BENDS = { flat: 5, gentle: 15, medium: 30, curvy: 60 };
+type Bend = keyof typeof BENDS;
 
 type Props = {
   bed: PrinterBed;
@@ -60,6 +63,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const [angle, setAngle] = useState<number | null>(null);
   const [brush, setBrush] = useState<PaintBrush>("enforce");
   const [brushSize, setBrushSize] = useState<BrushSize>("medium");
+  const [shape, setShape] = useState<PaintShape>("circle");
+  const [bend, setBend] = useState<Bend>("medium");
 
   // While an object is in hand, what it bumps into right now.
   const [bumps, setBumps] = useState<Map<string, Trouble> | null>(null);
@@ -191,6 +196,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             tool={tool}
             brush={brush}
             radius={SIZES[brushSize]}
+            shape={shape}
+            fillAngle={BENDS[bend]}
             pivot={pivot}
             turning={turning}
             chosen={chosen?.copy.id ?? null}
@@ -218,6 +225,19 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
             {tool === "paint" && (
               <>
                 <Select
+                  label="Paint tool"
+                  hideLabel
+                  size="s"
+                  className="w-[13rem]"
+                  value={shape}
+                  onChange={setShape}
+                  options={[
+                    { value: "circle", label: "Circle", hint: "Paints the side you see", lead: <Tip kind="circle" /> },
+                    { value: "sphere", label: "Sphere", hint: "Paints right through, back sides too", lead: <Tip kind="sphere" /> },
+                    { value: "fill", label: "Fill a face", hint: "Click a face to fill it", lead: <Tip kind="fill" /> },
+                  ]}
+                />
+                <Select
                   label="Brush"
                   hideLabel
                   size="s"
@@ -230,6 +250,22 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
                     { value: "erase", label: "Rub out", lead: <Dab colour="#ffffff" /> },
                   ]}
                 />
+                {shape === "fill" ? (
+                  <Select
+                    label="How far a fill bends"
+                    hideLabel
+                    size="s"
+                    className="w-[9.5rem]"
+                    value={bend}
+                    onChange={setBend}
+                    options={[
+                      { value: "flat", label: "Flat face", hint: "Stops at any edge" },
+                      { value: "gentle", label: "Gentle", hint: "Crosses slight bends" },
+                      { value: "medium", label: "Medium", hint: "Follows soft curves" },
+                      { value: "curvy", label: "Curvy", hint: "Goes round most curves" },
+                    ]}
+                  />
+                ) : (
                 <Select
                   label="Brush size"
                   hideLabel
@@ -243,6 +279,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
                     { value: "big", label: "Big", lead: <Dab colour="var(--color-ink)" size={14} /> },
                   ]}
                 />
+                )}
               </>
             )}
             <Button size="s" onClick={() => onTool(null)}>
@@ -278,6 +315,15 @@ const Dab = ({ colour, size = 12 }: { colour: string; size?: number }) => (
   </span>
 );
 
+/** A small picture of each paint tool, for the tool menu. */
+const Tip = ({ kind }: { kind: PaintShape }) => (
+  <span aria-hidden className="grid size-4 flex-none place-items-center">
+    {kind === "circle" && <span className="size-3 rounded-full border-2 border-ink" />}
+    {kind === "sphere" && <span className="size-3 rounded-full bg-ink/60 ring-2 ring-ink" />}
+    {kind === "fill" && <span className="px size-3 bg-ink [--px-c:var(--color-text)]" />}
+  </span>
+);
+
 /** What painted supports look like on a model. */
 const MARKS = { enforce: "#00c2a0", block: "#ff3d7f", under: "#ffd23f" };
 
@@ -291,6 +337,8 @@ function PartCopies({
   tool,
   brush,
   radius,
+  shape,
+  fillAngle,
   pivot,
   turning,
   onPick,
@@ -309,6 +357,8 @@ function PartCopies({
   tool: Tool | null;
   brush: PaintBrush;
   radius: number;
+  shape: PaintShape;
+  fillAngle: number;
   pivot: React.RefObject<Group | null>;
   turning: React.RefObject<boolean>;
   onPick: (id: string, adding: boolean) => void;
@@ -368,10 +418,35 @@ function PartCopies({
   }, [finish]);
 
   const paintAt = ({ event, body, triangle }: Hit) => {
+    const value = brushValue(brush);
+    if (shape === "fill") {
+      if (paintFill(geometry, mask, value, triangle, fillAngle)) setStrokes((n) => n + 1);
+      return;
+    }
     const at = body.worldToLocal(event.point.clone());
-    const eye = body.worldToLocal(get().camera.position.clone());
-    if (paintSphere(geometry, mask, brushValue(brush), triangle, at.toArray(), radius, eye.toArray())) setStrokes((n) => n + 1);
+    // The circle only paints faces turned towards you; the sphere paints everything inside it.
+    const eye = shape === "circle" ? body.worldToLocal(get().camera.position.clone()).toArray() : null;
+    if (paintSphere(geometry, mask, value, triangle, at.toArray(), radius, eye)) setStrokes((n) => n + 1);
   };
+
+  /* ----- fill: the face under the pointer lights up ----- */
+
+  const [fillAt, setFillAt] = useState<{ id: string; triangle: number } | null>(null);
+  useEffect(() => {
+    if (tool !== "paint" || shape !== "fill") setFillAt(null);
+  }, [tool, shape]);
+  const fillShape = useTriangles(
+    useMemo(() => {
+      if (!fillAt) return null;
+      const from = geometry.getAttribute("position").array;
+      const region = fillRegion(geometry, fillAt.triangle, fillAngle);
+      const out = new Float32Array(region.length * 9);
+      region.forEach((t, i) => {
+        for (let k = 0; k < 9; k += 1) out[i * 9 + k] = from[t * 9 + k]!;
+      });
+      return out;
+    }, [fillAt, geometry, fillAngle]),
+  );
 
   const showTip = ({ event, body }: Hit) => {
     if (!tip.current || !event.face) return;
@@ -392,7 +467,18 @@ function PartCopies({
     if (tool === "paint") {
       if (kind === "out") {
         if (tip.current) tip.current.visible = false;
+        setFillAt(null);
         invalidate();
+        return;
+      }
+      if (shape === "fill") {
+        setFillAt((now) => (now?.id === item.copy.id && now.triangle === hit.triangle ? now : { id: item.copy.id, triangle: hit.triangle }));
+        // One click, one fill; a drag after it turns the view as usual.
+        if (kind === "down" && hit.event.button === 0) {
+          painting.current = true;
+          paintAt(hit);
+          finish();
+        }
         return;
       }
       showTip(hit);
@@ -427,16 +513,26 @@ function PartCopies({
             onDrag={drag(item)}
             onDrop={drop(item)}
             onHit={onHit(item)}
-            overlays={side?.id === id && sideShape ? [...paint, { geometry: sideShape, colour: MARKS.under }] : paint}
+            overlays={[
+              ...paint,
+              ...(side?.id === id && sideShape ? [{ geometry: sideShape, colour: MARKS.under }] : []),
+              ...(fillAt?.id === id && fillShape ? [{ geometry: fillShape, colour: MARKS.under }] : []),
+            ]}
             pivotRef={isChosen ? pivot : undefined}
             turning={isChosen ? turning : undefined}
           />
         );
       })}
-      {tool === "paint" && (
+      {tool === "paint" && shape === "circle" && (
         <mesh ref={tip} visible={false} raycast={() => null} renderOrder={5}>
           <ringGeometry args={[radius * 0.9, radius, 40]} />
           <meshBasicMaterial color="#17172b" depthTest={false} transparent side={2} toneMapped={false} />
+        </mesh>
+      )}
+      {tool === "paint" && shape === "sphere" && (
+        <mesh ref={tip} visible={false} raycast={() => null} renderOrder={5}>
+          <sphereGeometry args={[radius, 24, 16]} />
+          <meshBasicMaterial color="#17172b" depthTest={false} transparent opacity={0.25} toneMapped={false} />
         </mesh>
       )}
     </>

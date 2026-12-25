@@ -47,9 +47,19 @@ function weld(positions: ArrayLike<number>, cornerCount: number): Uint32Array {
   return ids;
 }
 
-/** Find, or build and cache, the flat regions of a non-indexed geometry. */
-export function coplanarIndex(geometry: BufferGeometry): CoplanarIndex {
-  const hit = cache.get(geometry);
+/** Per triangle: unit normal (zero for a degenerate one), plane offset, area, and the triangles sharing an edge with it. */
+export type TriangleNeighbours = {
+  normals: Float64Array;
+  offsets: Float64Array;
+  areas: Float64Array;
+  neighbours: number[][];
+};
+
+const neighbourCache = new WeakMap<BufferGeometry, TriangleNeighbours>();
+
+/** Find, or build and cache, which triangles of a non-indexed geometry touch along an edge. */
+export function triangleNeighbours(geometry: BufferGeometry): TriangleNeighbours {
+  const hit = neighbourCache.get(geometry);
   if (hit) return hit;
 
   const p = geometry.getAttribute("position").array;
@@ -100,6 +110,19 @@ export function coplanarIndex(geometry: BufferGeometry): CoplanarIndex {
       }
     }
   }
+
+  const out = { normals, offsets, areas, neighbours };
+  neighbourCache.set(geometry, out);
+  return out;
+}
+
+/** Find, or build and cache, the flat regions of a non-indexed geometry. */
+export function coplanarIndex(geometry: BufferGeometry): CoplanarIndex {
+  const hit = cache.get(geometry);
+  if (hit) return hit;
+
+  const { normals, offsets, areas, neighbours } = triangleNeighbours(geometry);
+  const triCount = areas.length;
 
   // Flood fill from each unvisited triangle, comparing against the seed so the region can't drift.
   const regionOf = new Int32Array(triCount).fill(-1);
