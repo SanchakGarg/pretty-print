@@ -1,10 +1,11 @@
 import { Link } from "react-router";
-import { useEffect, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useHomes } from "@client/lib/home";
 import { Switch } from "@client/ui/checkbox";
 import { NumberField, TextArea } from "@client/ui/fields";
-import { PixelIcon } from "@client/ui/pixel/icons";
+import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
 import { Select } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
@@ -12,13 +13,13 @@ import { FILAMENT_IDS, colourOf } from "@shared/filaments";
 import { family } from "@shared/tray-match";
 import { NO_COLOUR_SETTINGS, colourLabel, followedSpool, hexOfColourId, profileColourFor, settingsColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
-import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, type PrintSettings } from "@shared/print-settings";
+import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, SEAM_AND_COLOUR_DEFAULTS, type PrintSettings } from "@shared/print-settings";
 
 import { NozzleHeads, headsOf } from "../plate/nozzle-heads";
 import { ColourSettings, SeamSettings } from "./colour-settings";
 import type { TowerBox } from "./prime-tower";
 import { pickable } from "./pickable";
-import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices } from "./choices";
+import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices } from "./choices";
 
 /** The Quality select's value while the settings differ from the profile's. Never stored. */
 const CUSTOM = "custom";
@@ -83,10 +84,86 @@ function Section({ tone, title, children }: { tone: keyof typeof SECTION_TONE; t
   );
 }
 
+/** Which fine-tune rows are open, kept between visits. */
+const OPEN_KEY = "pp.plate-panel.open";
+function useOpenRows() {
+  const [open, setOpen] = useState<string[]>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]");
+      return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggle = (id: string) =>
+    setOpen((now) => {
+      const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id];
+      try {
+        localStorage.setItem(OPEN_KEY, JSON.stringify(next));
+      } catch {
+        /* private mode: it just forgets */
+      }
+      return next;
+    });
+  return { isOpen: (id: string) => open.includes(id), toggle };
+}
+
+/**
+ * One fine-tune row: an icon, its name, and what it is set to now in a line, so the settings can be read
+ * without opening it. A click opens it. "Edited" says it no longer matches the quality profile.
+ */
+function Fold({ tone, icon, title, summary, edited, open, onToggle, children }: { tone: keyof typeof SECTION_TONE; icon: IconName; title: string; summary: string; edited?: boolean; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const id = useId();
+  const t = SECTION_TONE[tone];
+  return (
+    <div className={`transition-colors ${open ? "bg-card" : ""}`}>
+      <h4 className="m-0">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={onToggle}
+          className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-left outline-none transition-colors hover:bg-text/[0.04] focus-visible:bg-link-wash"
+        >
+          <span aria-hidden className={`grid size-8 flex-none place-items-center rounded-[9px_4px_8px_5px/5px_8px_4px_9px] border-[1.5px] border-ink bg-card ${t.text}`}>
+            <PixelIcon name={icon} size={16} />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="flex items-center gap-2">
+              <span className="text-[0.92rem] font-bold leading-tight text-text">{title}</span>
+              {edited && <span className="rounded-full bg-flame-wash px-1.5 py-px text-[0.68rem] font-bold uppercase tracking-[0.05em] text-flame-deep">Edited</span>}
+            </span>
+            <span className="truncate text-[0.8rem] leading-snug text-quiet">{summary}</span>
+          </span>
+          <PixelIcon name="down" size={14} className={`text-quiet transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+        </button>
+      </h4>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            id={id}
+            role="region"
+            aria-label={title}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
+            className="overflow-hidden"
+          >
+            <div className="flex flex-col gap-3 px-3 pb-4 pt-1">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const labelOf = (list: ReadonlyArray<{ value: string; label: string }>, value: string | undefined) => list.find((o) => o.value === value)?.label ?? value ?? "";
+
 /** The colour settings choice that follows the spool loaded on the printer. */
 const AUTO = "auto";
 
-/** How one plate prints, in sections: everything is in view, nothing folded away. */
+/** How one plate prints: the printer and the basics in view, the fine-tuning in rows that say what they are set to. */
 export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded, colourSlots, tower = null, onMaterial }: Props) {
   const toast = useToast();
   const printer = options.find((p) => p.code === asGiven.printerCode) ?? options[0]!;
@@ -152,6 +229,13 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
     onChoose(withProfile(choices, printer, processPreset));
     if (custom) toast.note(`Settings reset to ${qualityOf(processPreset).label}.`);
   };
+
+  const rows = useOpenRows();
+  // A fine-tune row is edited when it no longer matches the quality profile (the slicer's defaults stand in for unset values).
+  const baseline = presetSettings(printer, choices.processPreset);
+  const valueOf = (from: PrintSettings, k: keyof PrintSettings) => JSON.stringify(from[k] ?? (SEAM_AND_COLOUR_DEFAULTS as Partial<PrintSettings>)[k] ?? null);
+  const edited = (...keys: Array<keyof PrintSettings>) => printer.processes.length > 0 && keys.some((k) => valueOf(s, k) !== valueOf(baseline, k));
+  const scarf = s.scarf ?? SEAM_AND_COLOUR_DEFAULTS.scarf;
 
   return (
     <div className="flex flex-col gap-4">
@@ -233,7 +317,7 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
         )}
       </Section>
 
-      <Section tone="quality" title="Quality">
+      <Section tone="quality" title="Basics">
         <Select
           label="Quality"
           value={printer.processes.length === 0 ? null : custom ? CUSTOM : choices.processPreset}
@@ -260,56 +344,102 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
           }
         />
         <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-          <NumberField compact label="Top layers" value={s.topShells} min={0} max={20} onChange={(topShells) => setting({ topShells })} />
-          <NumberField compact label="Bottom layers" value={s.bottomShells} min={0} max={20} onChange={(bottomShells) => setting({ bottomShells })} />
-        </div>
-      </Section>
-
-      <Section tone="strength" title="Strength">
-        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-          <NumberField compact label="Walls" value={s.wallLoops} min={1} max={12} onChange={(wallLoops) => setting({ wallLoops })} />
           <NumberField compact label="Infill %" value={s.infillDensity} min={0} max={100} onChange={(infillDensity) => setting({ infillDensity })} />
-          <Select label="Infill pattern" className="col-span-2" value={s.infillPattern} onChange={(infillPattern) => setting({ infillPattern })} options={[...INFILL_PATTERNS]} />
-        </div>
-      </Section>
-
-      <Section tone="supports" title="Supports">
-        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
           <Select label="Supports" value={s.support} onChange={(support) => setting({ support })} options={SUPPORTS} />
-          <NumberField
-            compact
-            label="Support angle °"
-            value={s.supportAngle}
-            min={0}
-            max={90}
-            onChange={(supportAngle) => setting({ supportAngle })}
-            hint={s.support === "off" ? "Supports are off" : undefined}
-          />
-        </div>
-        <Switch label="Supports only from the bed up" on={s.supportBuildPlateOnly} onChange={(supportBuildPlateOnly) => setting({ supportBuildPlateOnly })} />
-      </Section>
-
-      <Section tone="seams" title="Seams">
-        <SeamSettings s={s} setting={setting} />
-      </Section>
-
-      {colourSlots && colourSlots.length > 1 && (
-        <Section tone="colours" title="Multi-colour">
-          <ColourSettings s={s} setting={setting} slots={colourSlots} tower={tower} />
-        </Section>
-      )}
-
-      <Section tone="adhesion" title="Sticking to the bed">
-        <Select label="Bed sheet" value={choices.bedType} onChange={(bedType) => set({ bedType })} options={BED_TYPES.map((b) => ({ value: b, label: b }))} />
-        <div className="grid grid-cols-2 gap-x-3 gap-y-4">
-          <Select label="Brim" value={s.brim} onChange={(brim) => setting({ brim })} options={[...BRIM_MODES]} />
-          <NumberField compact label="Raft layers" value={s.raftLayers} min={0} max={10} onChange={(raftLayers) => setting({ raftLayers })} />
         </div>
       </Section>
 
-      <Section tone="note" title="Notes">
-        <TextArea label="Note to yourself" optional rows={2} maxLength={1000} value={choices.notes} onChange={(e) => set({ notes: e.target.value })} />
-      </Section>
+      <section aria-label="Fine-tune" className="flex flex-col gap-2 border-t border-rule pt-3">
+        <h3 className="m-0 flex items-baseline justify-between gap-2 text-[0.78rem] font-bold uppercase tracking-[0.08em] text-quiet">
+          Fine-tune
+          <span className="text-[0.74rem] font-normal normal-case tracking-normal text-faint">Most prints need none of this</span>
+        </h3>
+        <div className="overflow-hidden rounded-[10px] border-[1.5px] border-rule bg-well/60 divide-y divide-rule">
+          <Fold
+            tone="strength"
+            icon="layers"
+            title="Walls & layers"
+            summary={`${s.wallLoops} wall${s.wallLoops === 1 ? "" : "s"} · ${labelOf(INFILL_PATTERNS, s.infillPattern)} infill · ${s.topShells} top, ${s.bottomShells} bottom`}
+            edited={edited("wallLoops", "infillPattern", "topShells", "bottomShells")}
+            open={rows.isOpen("walls")}
+            onToggle={() => rows.toggle("walls")}
+          >
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+              <NumberField compact label="Walls" value={s.wallLoops} min={1} max={12} onChange={(wallLoops) => setting({ wallLoops })} />
+              <Select label="Infill pattern" value={s.infillPattern} onChange={(infillPattern) => setting({ infillPattern })} options={[...INFILL_PATTERNS]} />
+              <NumberField compact label="Top layers" value={s.topShells} min={0} max={20} onChange={(topShells) => setting({ topShells })} />
+              <NumberField compact label="Bottom layers" value={s.bottomShells} min={0} max={20} onChange={(bottomShells) => setting({ bottomShells })} />
+            </div>
+          </Fold>
+
+          <Fold
+            tone="supports"
+            icon="brush"
+            title="Support details"
+            summary={s.support === "off" ? "Supports are off (Basics)" : `Overhangs past ${s.supportAngle}° · ${s.supportBuildPlateOnly ? "from the bed only" : "anywhere"}`}
+            edited={edited("supportAngle", "supportBuildPlateOnly")}
+            open={rows.isOpen("supports")}
+            onToggle={() => rows.toggle("supports")}
+          >
+            <NumberField
+              compact
+              label="Support angle °"
+              value={s.supportAngle}
+              min={0}
+              max={90}
+              onChange={(supportAngle) => setting({ supportAngle })}
+              hint={s.support === "off" ? "Supports are off" : "Overhangs steeper than this get supports"}
+            />
+            <Switch label="Supports only from the bed up" on={s.supportBuildPlateOnly} onChange={(supportBuildPlateOnly) => setting({ supportBuildPlateOnly })} />
+          </Fold>
+
+          <Fold
+            tone="seams"
+            icon="link"
+            title="Seams"
+            summary={scarf === "none" ? "Standard seam" : `Scarf seam on ${scarf === "all" ? "every wall" : "outer walls"}`}
+            edited={edited("scarf", "scarfConditional", "scarfLength", "scarfSteps", "scarfAngle", "scarfInnerWalls")}
+            open={rows.isOpen("seams")}
+            onToggle={() => rows.toggle("seams")}
+          >
+            <SeamSettings s={s} setting={setting} />
+          </Fold>
+
+          {colourSlots && colourSlots.length > 1 && (
+            <Fold
+              tone="colours"
+              icon="palette"
+              title="Multi-colour"
+              summary={`Prime tower ${(s.primeTower ?? SEAM_AND_COLOUR_DEFAULTS.primeTower) ? "on" : "off"}${(s.interlocking ?? SEAM_AND_COLOUR_DEFAULTS.interlocking) ? " · interlocking beams" : ""}`}
+              edited={edited("primeTower", "primeTowerWidth", "primeTowerBrim", "interlocking", "interlockingWidth", "interlockingDepth", "interlockingLayers", "featureFilaments")}
+              open={rows.isOpen("colours")}
+              onToggle={() => rows.toggle("colours")}
+            >
+              <ColourSettings s={s} setting={setting} slots={colourSlots} tower={tower} />
+            </Fold>
+          )}
+
+          <Fold
+            tone="adhesion"
+            icon="plate"
+            title="Bed & sticking"
+            summary={`${choices.bedType} · brim ${labelOf(BRIM_MODES, s.brim).toLowerCase()}${s.raftLayers ? ` · ${s.raftLayers} raft layer${s.raftLayers === 1 ? "" : "s"}` : ""}`}
+            edited={edited("brim", "raftLayers")}
+            open={rows.isOpen("bed")}
+            onToggle={() => rows.toggle("bed")}
+          >
+            <Select label="Bed sheet" value={choices.bedType} onChange={(bedType) => set({ bedType })} options={BED_TYPES.map((b) => ({ value: b, label: b }))} />
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+              <Select label="Brim" value={s.brim} onChange={(brim) => setting({ brim })} options={[...BRIM_MODES]} />
+              <NumberField compact label="Raft layers" value={s.raftLayers} min={0} max={10} onChange={(raftLayers) => setting({ raftLayers })} />
+            </div>
+          </Fold>
+
+          <Fold tone="note" icon="note" title="Note" summary={choices.notes.trim() ? choices.notes.trim() : "None"} open={rows.isOpen("note")} onToggle={() => rows.toggle("note")}>
+            <TextArea label="Note to yourself" optional rows={2} maxLength={1000} value={choices.notes} onChange={(e) => set({ notes: e.target.value })} />
+          </Fold>
+        </div>
+      </section>
     </div>
   );
 }
