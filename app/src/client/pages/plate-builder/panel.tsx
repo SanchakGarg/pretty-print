@@ -8,7 +8,8 @@ import { PixelIcon } from "@client/ui/pixel/icons";
 import { Select } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
-import { colourOf } from "@shared/filaments";
+import { FILAMENT_IDS, colourOf } from "@shared/filaments";
+import { family } from "@shared/tray-match";
 import { NO_COLOUR_SETTINGS, colourLabel, followedSpool, hexOfColourId, profileColourFor, settingsColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
 import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, type PrintSettings } from "@shared/print-settings";
@@ -47,6 +48,8 @@ type Props = {
   reach?: number[] | null;
   choices: Choices;
   onChoose: (next: Choices) => void;
+  /** A profile of another material was picked: the plate (its first colour) prints in that material with it. */
+  onMaterial?: (material: string, profile: string) => void;
   /** The AMS spools loaded on the printer, shown under the nozzles. */
   loaded?: ReactNode;
   /** The plate's colour slots, slot 1 first, when it prints in more than one: its several-colour settings show. */
@@ -84,7 +87,7 @@ function Section({ tone, title, children }: { tone: keyof typeof SECTION_TONE; t
 const AUTO = "auto";
 
 /** How one plate prints, in sections: everything is in view, nothing folded away. */
-export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded, colourSlots, tower = null }: Props) {
+export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded, colourSlots, tower = null, onMaterial }: Props) {
   const toast = useToast();
   const printer = options.find((p) => p.code === asGiven.printerCode) ?? options[0]!;
   // A value no select offers (another printer's profile, an old plate's) shows as the nearest one it does, never blank.
@@ -107,6 +110,8 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
   const setting = (patch: Partial<PrintSettings>) => set({ settings: { ...choices.settings, ...patch } });
   const s = choices.settings;
   const profiles = profilesOf(printer, material);
+  // The printer's profiles of the other materials plates print in: picking one switches the plate's material.
+  const otherProfiles = onMaterial ? printer.filaments.filter((p) => materialOfProfile(p.type) && materialOfProfile(p.type) !== material) : [];
   const mustPick = mustPickFilament(printer);
   const chosenProfile = profiles.find((p) => p.name === choices.filamentPreset);
   // The colour settings follow the filament it really prints with: the spool loaded on the printer, unless picked by hand.
@@ -198,8 +203,16 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
               filamentHint
             )
           }
-          onChange={(filamentPreset) => set({ filamentPreset, spoolColourId: null })}
-          options={profiles.map((p) => ({ value: p.name, label: profileLabel(p.name), hint: p.mine ? "Set up by the makerspace" : undefined }))}
+          onChange={(filamentPreset) => {
+            // Another material's profile: the plate prints in that material now.
+            const other = otherProfiles.find((p) => p.name === filamentPreset);
+            if (other && onMaterial) return onMaterial(materialOfProfile(other.type)!, filamentPreset);
+            set({ filamentPreset, spoolColourId: null });
+          }}
+          options={[
+            ...profiles.map((p) => ({ value: p.name, label: profileLabel(p.name), hint: p.mine ? "Set up by the makerspace" : undefined })),
+            ...otherProfiles.map((p) => ({ value: p.name, label: profileLabel(p.name), hint: `${p.type}: the plate prints in ${materialOfProfile(p.type)} instead` })),
+          ]}
         />
         {chosenProfile && hasColours && (
           <ColourDots
@@ -358,3 +371,9 @@ function ColourDots({ dots, value, onChange, hint }: { dots: Array<{ value: stri
   );
 }
 
+
+/** The material plates ask for that a profile's filament type is ("PETG-CF" is PETG), or null when none is. */
+function materialOfProfile(type: string): string | null {
+  const kind = family(type);
+  return kind && FILAMENT_IDS.includes(kind) ? kind : null;
+}
