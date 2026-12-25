@@ -45,13 +45,13 @@ import { DEFAULT_PLATE_NAME, PLATE_NAME_MAX, tidyPlateName } from "@shared/plate
 import type { SupportPaint } from "@shared/geometry/paint";
 import { matrixOf } from "@shared/geometry/placement";
 import { plateReach } from "@shared/geometry/reach";
-import type { Quat, Vec2 } from "@shared/geometry/types";
+import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices } from "./choices";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
-import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, misfits, moveTo, placeAll, refit, removeCopies, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Models, type StartPart } from "./layout";
+import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, misfits, moveTo, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Models, type StartPart } from "./layout";
 import { ObjectList, type ObjectRow } from "./objects";
 import { Panel } from "./panel";
 import { Picker, type Offer, type Pick } from "./picker";
@@ -1084,6 +1084,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
                 onTool={setTool}
                 onMove={(id, at: Vec2, nudged) => change(tab, (l) => moveTo(l, id, at), nudged ? `nudge ${id}` : undefined)}
                 onTurn={(id, rotation: Quat) => change(tab, (l) => turn(l, { [id]: rotation }, models, bed))}
+                onScale={(id, scale: Vec3) => change(tab, (l) => rescale(l, { [id]: scale }, models, bed))}
                 onPaint={(partId, paint: SupportPaint) => {
                   change(tab, (l) => setPaint(l, partId, paint));
                   // Paint does nothing while supports are off.

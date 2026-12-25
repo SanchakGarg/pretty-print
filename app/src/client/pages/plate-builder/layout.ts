@@ -1,8 +1,8 @@
 import { autoArrange, boundsProblem } from "@shared/geometry/arrange";
 import { ensureBvh } from "@shared/geometry/bvh";
-import { matrixOf, placeModel, quatFrom, rotatedBoundsCached, type PlacedTransform } from "@shared/geometry/placement";
+import { UNIT_SCALE, matrixOf, placeModel, quatFrom, rotatedBoundsCached, type PlacedTransform } from "@shared/geometry/placement";
 import type { PlateRect, PrinterBed } from "@shared/geometry/printers";
-import type { LoadedModel, Quat, Vec2 } from "@shared/geometry/types";
+import type { LoadedModel, Quat, Vec2, Vec3 } from "@shared/geometry/types";
 import { EMPTY_PAINT, type SupportPaint } from "@shared/geometry/paint";
 import { Matrix4, Quaternion, Vector3 } from "three";
 
@@ -13,15 +13,16 @@ import { Matrix4, Quaternion, Vector3 } from "three";
  * holds however each copy is turned).
  */
 
-/** How one copy is drawn: its own turn, and its part's paint. */
-export type Pose = { rotation: Quat; paint: SupportPaint };
+/** How one copy is drawn: its own turn and size, and its part's paint. */
+export type Pose = { rotation: Quat; scale: Vec3; paint: SupportPaint };
 /**
  * One physical copy on the bed. `n` is its copy number within the part (for
  * "copy 3"). `at` is the middle of its footprint, or null until a spot is
- * found. `from` is a matrix the server sent, turned into a turn and a spot
+ * found. `scale` stretches it along its own axes (1 is as the file has it).
+ * `from` is a matrix the server sent, turned into a turn, a size and a spot
  * once the model has loaded.
  */
-export type Copy = { id: string; partId: string; n: number; at: Vec2 | null; rotation: Quat; from?: number[] };
+export type Copy = { id: string; partId: string; n: number; at: Vec2 | null; rotation: Quat; scale: Vec3; from?: number[] };
 /** `paint` is keyed by part, and has an entry for every part with a copy on the plate. */
 export type Layout = { paint: Record<string, SupportPaint>; copies: Copy[] };
 
@@ -40,7 +41,7 @@ export function startLayout(parts: StartPart[]): Layout {
   return {
     paint: Object.fromEntries(parts.map((p) => [p.id, p.paint ?? EMPTY_PAINT])),
     copies: parts.flatMap((p) =>
-      numbers(p).map((n, k): Copy => ({ id: copyId(p.id, n), partId: p.id, n, at: null, rotation: STRAIGHT, ...(p.matrices?.[k] ? { from: p.matrices[k] } : {}) })),
+      numbers(p).map((n, k): Copy => ({ id: copyId(p.id, n), partId: p.id, n, at: null, rotation: STRAIGHT, scale: UNIT_SCALE, ...(p.matrices?.[k] ? { from: p.matrices[k] } : {}) })),
     ),
   };
 }
@@ -48,7 +49,7 @@ export function startLayout(parts: StartPart[]): Layout {
 /** More copies of a part, after the ones already there. They start straight; a part new to the plate starts unpainted. */
 export function addCopies(layout: Layout, partId: string, numbers: number[], paint: SupportPaint = EMPTY_PAINT): Layout {
   const have = new Set(layout.copies.map((c) => c.id));
-  const more = numbers.filter((n) => !have.has(copyId(partId, n))).map((n): Copy => ({ id: copyId(partId, n), partId, n, at: null, rotation: STRAIGHT }));
+  const more = numbers.filter((n) => !have.has(copyId(partId, n))).map((n): Copy => ({ id: copyId(partId, n), partId, n, at: null, rotation: STRAIGHT, scale: UNIT_SCALE }));
   if (more.length === 0) return layout;
   return { paint: layout.paint[partId] ? layout.paint : { ...layout.paint, [partId]: paint }, copies: [...layout.copies, ...more] };
 }
@@ -74,18 +75,20 @@ export function keepOnBed([x, y]: Vec2, [w, d]: readonly [number, number, ...num
 }
 
 /**
- * A matrix from the server (raw mesh → plate, see placementMatrix) as a turn
- * and a spot. The matrix is T · R · translate(−c), so T = t + R·c.
+ * A matrix from the server (raw mesh → plate, see placementMatrix) as a turn,
+ * a size and a spot. The matrix is T · R · S · translate(−c), so T = t + R·S·c.
  */
-export function fromMatrix(model: LoadedModel, matrix: number[]): { rotation: Quat; at: Vec2 } {
+export function fromMatrix(model: LoadedModel, matrix: number[]): { rotation: Quat; scale: Vec3; at: Vec2 } {
   const t = new Vector3();
   const q = new Quaternion();
-  new Matrix4().fromArray(matrix).decompose(t, q, new Vector3());
+  const k = new Vector3();
+  new Matrix4().fromArray(matrix).decompose(t, q, k);
   const rotation = quatFrom(q);
-  const box = rotatedBoundsCached(model, rotation);
-  const centre = new Vector3(...model.bounds.center).applyQuaternion(q);
+  const scale: Vec3 = [k.x, k.y, k.z].map((v) => Math.round(v * 10000) / 10000) as Vec3;
+  const box = rotatedBoundsCached(model, rotation, scale);
+  const centre = new Vector3(...model.bounds.center).multiply(new Vector3(...scale)).applyQuaternion(q);
   const at: Vec2 = [t.x + centre.x + box.center[0], t.y + centre.y + box.center[1]];
-  return { rotation, at: [round(at[0]), round(at[1])] };
+  return { rotation, scale, at: [round(at[0]), round(at[1])] };
 }
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
@@ -96,9 +99,9 @@ function restore(layout: Layout, models: Models): Layout {
   const copies = layout.copies.map((c) => {
     const model = models[c.partId];
     if (!c.from || !model) return c;
-    const { rotation, at } = fromMatrix(model, c.from);
+    const { rotation, scale, at } = fromMatrix(model, c.from);
     const { from: _done, ...rest } = c;
-    return { ...rest, rotation, at };
+    return { ...rest, rotation, scale, at };
   });
   return { ...layout, copies };
 }
@@ -106,8 +109,8 @@ function restore(layout: Layout, models: Models): Layout {
 /** Space left round each copy when finding it a spot, mm. */
 const GAP = 6;
 
-/** A copy's footprint on the bed, turned as it is. */
-const footprint = (c: Copy, models: Models) => rotatedBoundsCached(models[c.partId]!, c.rotation).size;
+/** A copy's footprint on the bed, turned and sized as it is. */
+const footprint = (c: Copy, models: Models) => rotatedBoundsCached(models[c.partId]!, c.rotation, c.scale).size;
 
 /** The bed space a copy covers, with no gap. */
 function rectOf(c: Copy, models: Models): PlateRect {
@@ -160,18 +163,28 @@ export function refit(layout: Layout, models: Models, bed: PrinterBed): Layout {
  * or into a neighbour (find a new spot).
  */
 export function turn(layout: Layout, turns: Readonly<Record<string, Quat>>, models: Models, bed: PrinterBed): Layout {
-  const ids = new Set(Object.keys(turns).filter((id) => layout.copies.some((c) => c.id === id && models[c.partId])));
+  return changeCopies(layout, turns, (c, rotation) => ({ ...c, rotation }), models, bed);
+}
+
+/** Change some copies' shape on the bed; each keeps its spot if it can, slides back onto the bed, or finds a new one. */
+function changeCopies<T>(layout: Layout, changes: Readonly<Record<string, T>>, apply: (c: Copy, change: T) => Copy, models: Models, bed: PrinterBed): Layout {
+  const ids = new Set(Object.keys(changes).filter((id) => layout.copies.some((c) => c.id === id && models[c.partId])));
   if (ids.size === 0) return layout;
   const turned: Layout = {
     ...layout,
     copies: layout.copies.map((c) => {
       if (!ids.has(c.id)) return c;
-      const next = { ...c, rotation: turns[c.id]! };
+      const next = apply(c, changes[c.id]!);
       return next.at ? { ...next, at: keepOnBed(next.at, footprint(next, models), bed) } : next;
     }),
   };
   const wrong = troubles(placeAll(turned, models), bed);
   return settle({ ...turned, copies: turned.copies.map((c) => (ids.has(c.id) && wrong.has(c.id) ? { ...c, at: null } : c)) }, models, bed);
+}
+
+/** Make some copies bigger or smaller (copy id → scale), keeping their spots where they can, as `turn` does. */
+export function rescale(layout: Layout, scales: Readonly<Record<string, Vec3>>, models: Models, bed: PrinterBed): Layout {
+  return changeCopies(layout, scales, (c, scale) => ({ ...c, scale }), models, bed);
 }
 
 /**
@@ -185,7 +198,7 @@ export function cloneCopies(layout: Layout, wanted: ReadonlyArray<{ of: string; 
   for (const { of, n } of wanted) {
     const source = out.copies.find((c) => c.id === of);
     if (!source || !models[source.partId] || out.copies.some((c) => c.id === copyId(source.partId, n))) continue;
-    const copy: Copy = { id: copyId(source.partId, n), partId: source.partId, n, at: null, rotation: source.rotation };
+    const copy: Copy = { id: copyId(source.partId, n), partId: source.partId, n, at: null, rotation: source.rotation, scale: source.scale };
     out = { ...out, copies: [...out.copies, { ...copy, at: source.at && spotBeside(source, out, models, bed) }] };
   }
   return out === layout ? layout : settle(out, models, bed);
@@ -239,7 +252,7 @@ export function placeAll(layout: Layout, models: Models): Placed[] {
     const model = models[copy.partId];
     const paint = layout.paint[copy.partId];
     if (!model || !paint || !copy.at) return [];
-    return [{ copy, model, pose: { rotation: copy.rotation, paint }, transform: placeModel(model, { rotation: copy.rotation, position: copy.at }) }];
+    return [{ copy, model, pose: { rotation: copy.rotation, scale: copy.scale, paint }, transform: placeModel(model, { rotation: copy.rotation, scale: copy.scale, position: copy.at }) }];
   });
 }
 

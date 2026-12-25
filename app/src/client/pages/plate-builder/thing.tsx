@@ -74,6 +74,12 @@ export function Thing({ placed, colour, look, mode, onDrag, onDrop, onPick, onHi
   const lift = useRef(0);
   const [tx, ty, tz] = transform.translation;
   const [qx, qy, qz, qw] = transform.rotation;
+  // A new size snaps in; only moves and turns glide.
+  const [kx, ky, kz] = transform.scale ?? [1, 1, 1];
+  useLayoutEffect(() => {
+    pivot.current?.scale.set(kx, ky, kz);
+    invalidate();
+  }, [kx, ky, kz, invalidate]);
   useLayoutEffect(() => {
     goal.current.at.set(tx, ty, tz);
     goal.current.turn.set(qx, qy, qz, qw);

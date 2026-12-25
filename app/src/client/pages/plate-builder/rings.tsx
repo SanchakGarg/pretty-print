@@ -26,7 +26,8 @@ export function Rings({ placed, pivot, turning, onAngle, onTurned }: { placed: P
   const invalidate = useThree((s) => s.invalidate);
   const [over, setOver] = useState<string | null>(null);
   const { size } = placed.model.bounds;
-  const radius = Math.hypot(...size) / 2 + 6;
+  const [kx, ky, kz] = placed.pose.scale ?? [1, 1, 1];
+  const radius = Math.hypot(size[0] * kx, size[1] * ky, size[2] * kz) / 2 + 6;
   const tube = Math.max(1.3, radius * 0.028);
   const pull = useRef<{ axis: Vector3; start: Quaternion; from: [number, number]; along: [number, number]; degrees: number } | null>(null);
   const centre = useMemo(() => new Vector3(...placed.transform.translation), [placed.transform]);

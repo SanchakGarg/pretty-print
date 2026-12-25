@@ -1,9 +1,9 @@
 import { BoxGeometry } from "three";
 import { describe, expect, it } from "vitest";
 
-import { addCopies, arranged, cloneCopies, collide, fromMatrix, keepOnBed, misfits, moveTo, placeAll, refit, removeCopies, settle as settleOn, setPaint, startLayout, takeOff, tidy, troubles, turn, whyNot, type Layout } from "@client/pages/plate-builder/layout";
+import { addCopies, arranged, cloneCopies, collide, fromMatrix, keepOnBed, misfits, moveTo, placeAll, refit, removeCopies, rescale, settle as settleOn, setPaint, startLayout, takeOff, tidy, troubles, turn, whyNot, type Layout } from "@client/pages/plate-builder/layout";
 import { boundsFrom } from "@shared/geometry/finish";
-import { matrixOf } from "@shared/geometry/placement";
+import { matrixOf, rotatedBounds } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
 import type { LoadedModel, Quat, Vec2 } from "@shared/geometry/types";
 
@@ -31,14 +31,14 @@ describe("copies on the bed", () => {
 
   it("gives the slicer a matrix that lands the model where it was put", () => {
     const models = { a: box(60, 40, 20) };
-    const layout: Layout = { ...startLayout([{ id: "a", copies: 1 }]), copies: [{ id: "a#1", partId: "a", n: 1, at: [100, 50], rotation: [0, 0, 0, 1] }] };
+    const layout: Layout = { ...startLayout([{ id: "a", copies: 1 }]), copies: [{ id: "a#1", partId: "a", n: 1, at: [100, 50], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }] };
     const m = matrixOf(placeAll(layout, models)[0]!.transform);
     // The file's corner (0, 0, 0) lands half a footprint before the middle, on the bed.
     expect([m[12], m[13], m[14]]).toEqual([70, 30, 0]);
   });
 
   it("adds copies without moving the ones already placed, and takes chosen ones away", () => {
-    const start: Layout = { ...startLayout([{ id: "a", copies: [3] }]), copies: [{ id: "a#3", partId: "a", n: 3, at: [30, 30], rotation: [0, 0, 0, 1] }] };
+    const start: Layout = { ...startLayout([{ id: "a", copies: [3] }]), copies: [{ id: "a#3", partId: "a", n: 3, at: [30, 30], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }] };
     const more = addCopies(start, "a", [3, 4, 5]);
     expect(more.copies.map((c) => [c.n, c.at])).toEqual([[3, [30, 30]], [4, null], [5, null]]);
     const settled = settle(more, { a: box(40, 40, 10) });
@@ -68,7 +68,7 @@ describe("copies on the bed", () => {
   it("puts a plate's own objects back where the server says they were", () => {
     const models = { a: box(60, 40, 20) };
     const turned: Quat = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
-    const first: Layout = { paint: { a: { enforce: [], block: [] } }, copies: [{ id: "a#1", partId: "a", n: 1, at: [100, 80], rotation: turned }] };
+    const first: Layout = { paint: { a: { enforce: [], block: [] } }, copies: [{ id: "a#1", partId: "a", n: 1, at: [100, 80], rotation: turned, scale: [1, 1, 1] }] };
     const matrix = matrixOf(placeAll(first, models)[0]!.transform);
     expect(fromMatrix(models.a, matrix).at).toEqual([100, 80]);
     const again = settle(startLayout([{ id: "a", copies: [2], matrices: [matrix] }]), models);
@@ -185,7 +185,7 @@ describe("dragging", () => {
 
 describe("touching", () => {
   const at = (x: number, y: number, model: LoadedModel, id: string) =>
-    placeAll({ paint: { a: { enforce: [], block: [] } }, copies: [{ id, partId: "a", n: 1, at: [x, y] as Vec2, rotation: [0, 0, 0, 1] }] }, { a: model })[0]!;
+    placeAll({ paint: { a: { enforce: [], block: [] } }, copies: [{ id, partId: "a", n: 1, at: [x, y] as Vec2, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }] }, { a: model })[0]!;
 
   it("notices two prints running into each other", () => {
     const model = box(40, 40, 20);
@@ -205,5 +205,38 @@ describe("touching", () => {
     const l = mergeGeometries([box(80, 10, 10).geometry, box(10, 80, 10).geometry]);
     const el: LoadedModel = { geometry: l, triangleCount: 24, bounds: boundsFrom([0, 0, 0], [80, 80, 10]), parts: [] };
     expect(collide(at(60, 60, el, "l"), at(75, 75, box(30, 30, 10), "b"))).toBe(false);
+  });
+});
+
+describe("scale", () => {
+  it("stretches the box along the model's own axes", () => {
+    const b = rotatedBounds(box(60, 40, 20), [0, 0, 0, 1], [2, 1, 1]);
+    expect(b.size.map((n) => Math.round(n * 1000) / 1000)).toEqual([120, 40, 20]);
+    // Stretched in X, then turned a quarter about Z: the stretch runs along Y.
+    const turned = rotatedBounds(box(60, 40, 20), [0, 0, Math.SQRT1_2, Math.SQRT1_2], [2, 1, 1]);
+    expect(turned.size.map((n) => Math.round(n * 1000) / 1000)).toEqual([40, 120, 20]);
+  });
+
+  it("comes back from the slicer's matrix with its turn, size and spot", () => {
+    const models = { a: box(60, 40, 20) };
+    const turned: Quat = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+    const layout: Layout = { paint: { a: { enforce: [], block: [] } }, copies: [{ id: "a#1", partId: "a", n: 1, at: [100, 80], rotation: turned, scale: [1.5, 0.5, 2] }] };
+    const placed = placeAll(layout, models)[0]!;
+    expect(placed.transform.world.size.map((n) => Math.round(n * 1000) / 1000)).toEqual([20, 90, 40]);
+    const back = fromMatrix(models.a, matrixOf(placed.transform));
+    expect(back.scale).toEqual([1.5, 0.5, 2]);
+    expect(back.at).toEqual([100, 80]);
+    expect(back.rotation.map((n) => Math.round(n * 1e6) / 1e6)).toEqual(turned.map((n) => Math.round(n * 1e6) / 1e6));
+  });
+
+  it("slides a copy that grew over the edge back onto the bed", () => {
+    const models = { a: box(60, 40, 20) };
+    const layout: Layout = { paint: { a: { enforce: [], block: [] } }, copies: [{ id: "a#1", partId: "a", n: 1, at: [40, 30], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }] };
+    const bigger = rescale(layout, { "a#1": [2, 2, 2] }, models, bed);
+    const placed = placeAll(bigger, models)[0]!;
+    expect(placed.copy.scale).toEqual([2, 2, 2]);
+    expect(placed.transform.world.min[0]).toBeGreaterThanOrEqual(0);
+    expect(placed.transform.world.min[1]).toBeGreaterThanOrEqual(0);
+    expect(troubles([placed], bed).size).toBe(0);
   });
 });

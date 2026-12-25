@@ -12,7 +12,7 @@ import { PAINT_BLOCK, PAINT_ENFORCE, PAINT_NONE, fillRegion, maskToPaint, paintF
 import { IDENTITY_QUAT, eulerDegToQuat, layFlatRotation, placeModel, quatToEulerDeg, rotateBy } from "@shared/geometry/placement";
 import type { PrinterBed } from "@shared/geometry/printers";
 import { plateReach } from "@shared/geometry/reach";
-import type { Quat, Vec2 } from "@shared/geometry/types";
+import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
 import { BedCanvas } from "./bed-canvas";
 import { keepOnBed, troubles, type Placed, type Trouble } from "./layout";
@@ -58,6 +58,8 @@ type Props = {
   onMove: (id: string, at: Vec2, nudged?: boolean) => void;
   /** Turn one copy. */
   onTurn: (copyId: string, rotation: Quat) => void;
+  /** Make one copy bigger or smaller, along its own axes. */
+  onScale: (copyId: string, scale: Vec3) => void;
   onPaint: (partId: string, paint: SupportPaint) => void;
   /** The right-click menu for these objects, or for the empty bed (null). */
   menuFor?: (ids: string[] | null) => MenuEntry[];
@@ -70,7 +72,7 @@ export function hotZonesOf(reach: readonly number[] | null, bed: Pick<PrinterBed
 }
 
 /** The bed with everything on it. Hold an object and drag it; click one for more. */
-export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onPaint, menuFor }: Props) {
+export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, onPick, tool, onTool, onMove, onTurn, onScale, onPaint, menuFor }: Props) {
   // The tools work on one object at a time: the only one picked.
   const chosen = selected.size === 1 ? (placed.find((p) => selected.has(p.copy.id)) ?? null) : null;
   // Painting supports: only that object, on its own, with nothing else to touch.
@@ -82,6 +84,8 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const [shape, setShape] = useState<PaintShape>("circle");
   const [brush, setBrush] = useState<Brush>("add");
   const [bend, setBend] = useState(BEND.start);
+  // Scale keeps its proportions until unlocked; it stays as you left it from one object to the next.
+  const [even, setEven] = useState(true);
   // While painting: 1, 2, 3 pick the tool; [ and ] make the brush (or the bend) smaller or bigger.
   useEffect(() => {
     if (!painting) return;
@@ -107,7 +111,7 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
   const [heldReach, setHeldReach] = useState<string | null>(null);
   const drag = (item: Placed) => (wanted: Vec2) => {
     const at = keepOnBed(wanted, item.transform.world.size, bed);
-    const moved = placed.map((p) => (p === item ? { ...p, transform: placeModel(p.model, { rotation: p.pose.rotation, position: at }) } : p));
+    const moved = placed.map((p) => (p === item ? { ...p, transform: placeModel(p.model, { rotation: p.pose.rotation, scale: p.pose.scale, position: at }) } : p));
     const now = troubles(moved, bed);
     setHeld(true);
     setBumps((before) => (before && same(before, now) ? before : now));
@@ -274,6 +278,10 @@ export function Stage({ bed, placed, trouble, advice, colour, nameOf, selected, 
           onTurn={(rotation) => onTurn(chosen.copy.id, rotation)}
           onDone={() => onTool(null)}
         />
+      )}
+
+      {tool === "scale" && chosen && (
+        <ScalePanel placed={chosen} bed={bed} even={even} onEven={setEven} onScale={(scale) => onScale(chosen.copy.id, scale)} onDone={() => onTool(null)} />
       )}
 
       {tool === "paint" && (
@@ -451,6 +459,8 @@ function Decimal({
   value,
   unit,
   colour,
+  hideLabel,
+  wide,
   step = 1,
   min = -Infinity,
   max = Infinity,
@@ -460,6 +470,10 @@ function Decimal({
   value: number;
   unit: string;
   colour?: string;
+  /** The label is read aloud but not shown (it is on the box beside). */
+  hideLabel?: boolean;
+  /** A word for a label, not a letter. */
+  wide?: boolean;
   step?: number;
   min?: number;
   max?: number;
@@ -474,9 +488,9 @@ function Decimal({
     if (draft.trim() !== "" && Number.isFinite(n) && clamp(n) !== value) onCommit(clamp(n));
   };
   return (
-    <label className="flex min-w-0 items-center gap-1.5 text-[0.82rem]">
-      {colour && <Dab colour={colour} size={9} />}
-      <span className="w-4 flex-none font-semibold">{label}</span>
+    <label className="flex min-w-0 flex-1 items-center gap-1.5 text-[0.82rem]">
+      {colour && !hideLabel && <Dab colour={colour} size={9} />}
+      {!hideLabel && <span className={`${wide ? "" : "w-4"} flex-none font-semibold`}>{label}</span>}
       <input
         inputMode="decimal"
         aria-label={`${label} in ${unit === "°" ? "degrees" : unit === "%" ? "percent" : "millimetres"}`}
@@ -496,10 +510,29 @@ function Decimal({
         }}
         className={`${boxClass()} tnum h-8 w-full min-w-0 px-2 text-right font-semibold`}
       />
-      <span className="w-6 flex-none text-quiet">{unit}</span>
+      <span className="min-w-3 flex-none text-quiet">{unit}</span>
     </label>
   );
 }
+
+/** A row of small buttons on a grey strip, like the brush switch. */
+const Chips = ({ children, cols }: { children: React.ReactNode; cols: number }) => (
+  <div className="grid gap-0.5 rounded-[7px] bg-text/[0.06] p-0.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+    {children}
+  </div>
+);
+const Chip = ({ children, title, onClick, disabled }: { children: React.ReactNode; title: string; onClick: () => void; disabled?: boolean }) => (
+  <button
+    type="button"
+    title={title}
+    aria-label={title}
+    onClick={onClick}
+    disabled={disabled}
+    className="flex items-center justify-center gap-1 rounded-[6px] px-1 py-1.5 text-[0.76rem] leading-none font-semibold whitespace-nowrap transition-colors hover:bg-card hover:shadow-[0_1px_0_var(--color-text)] disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:shadow-none"
+  >
+    {children}
+  </button>
+);
 
 /** The ring colours, so a box matches its hoop. */
 const AXES = [
@@ -532,18 +565,111 @@ function TurnPanel({ rotation, pulled, onTurn, onDone }: { rotation: Quat; pulle
           <Decimal key={a.label} label={a.label} colour={a.colour} unit="°" step={15} min={-360} max={360} value={angles[i]!} onCommit={(deg) => set(i, deg)} />
         ))}
       </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        <Button size="s" onClick={() => onTurn(rotateBy(rotation, eulerDegToQuat([0, 0, 90])))} title="A quarter turn to the left">
+      <Chips cols={3}>
+        <Chip onClick={() => onTurn(rotateBy(rotation, eulerDegToQuat([0, 0, 90])))} title="A quarter turn to the left">
           <PixelIcon name="rotate" size={14} className="-scale-x-100" /> 90°
-        </Button>
-        <Button size="s" onClick={() => onTurn(rotateBy(rotation, eulerDegToQuat([0, 0, -90])))} title="A quarter turn to the right">
+        </Chip>
+        <Chip onClick={() => onTurn(rotateBy(rotation, eulerDegToQuat([0, 0, -90])))} title="A quarter turn to the right">
           <PixelIcon name="rotate" size={14} /> 90°
-        </Button>
-        <Button size="s" onClick={() => onTurn(IDENTITY_QUAT)} title="Back to how the file has it">
+        </Chip>
+        <Chip onClick={() => onTurn(IDENTITY_QUAT)} title="Back to how the file has it">
           Reset
-        </Button>
-      </div>
+        </Chip>
+      </Chips>
       <p className="text-[0.76rem] text-quiet max-sm:hidden">Or pull a ring. It stops every 15°; hold Shift for any angle.</p>
+      <Button size="s" onClick={onDone}>
+        Done
+      </Button>
+    </div>
+  );
+}
+
+/** Scale, as a fraction: 1% to 1000%. */
+const SCALE = { min: 0.01, max: 10 };
+const fitScale = (k: number) => Math.min(SCALE.max, Math.max(SCALE.min, Math.round(k * 10000) / 10000));
+
+/**
+ * Scale, in the bed's corner. Locked, every side grows together: type a
+ * percentage or any one size in mm. Unlocked, each of the object's own axes
+ * has its own. Sizes are along the object's axes, before it is turned; the
+ * footprint on the bed is shown underneath.
+ */
+function ScalePanel({
+  placed,
+  bed,
+  even,
+  onEven,
+  onScale,
+  onDone,
+}: {
+  placed: Placed;
+  bed: PrinterBed;
+  even: boolean;
+  onEven: (even: boolean) => void;
+  onScale: (scale: Vec3) => void;
+  onDone: () => void;
+}) {
+  const scale = placed.pose.scale ?? ([1, 1, 1] as Vec3);
+  const raw = placed.model.bounds.size;
+  const sizes = raw.map((n, i) => n * scale[i]!) as Vec3;
+  const onBed = placed.transform.world.size;
+  /** Everything times `by`, proportions kept. */
+  const times = (by: number) => onScale(scale.map((k) => fitScale(k * by)) as Vec3);
+  const axis = (i: number, k: number) => onScale(scale.map((v, j) => (j === i ? fitScale(k) : v)) as Vec3);
+  // The biggest it can be, as it is shaped now, and still stand on the bed (1 mm spare each way).
+  const fit = Math.min((bed.width - 2) / onBed[0], (bed.depth - 2) / onBed[1], (bed.height - 1) / onBed[2]);
+  const same = (k: number) => scale.every((v) => Math.abs(v - k) < 1e-4);
+  return (
+    <div className={`${CORNER} sm:w-[17.5rem]`}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[0.86rem] font-semibold">Scale</p>
+        <button
+          type="button"
+          aria-pressed={even}
+          onClick={() => onEven(!even)}
+          title={even ? "Sides grow together. Click to size each one on its own." : "Each side on its own. Click to keep the proportions."}
+          className={`flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[0.74rem] font-semibold transition-colors ${even ? "bg-flame-wash shadow-[inset_0_-2px_0_var(--color-flame)]" : "text-quiet hover:bg-text/[0.06] hover:text-text"}`}
+        >
+          {even ? "Proportions locked" : "Each side free"}
+        </button>
+      </div>
+
+      {even ? (
+        <div className="flex flex-col gap-1.5">
+          <Decimal label="All" wide unit="%" step={5} min={1} max={1000} value={scale[0] * 100} onCommit={(pct) => times(pct / 100 / scale[0])} />
+          <div className="flex flex-col gap-1.5 max-sm:hidden">
+            {AXES.map((a, i) => (
+              <Decimal key={a.label} label={a.label} colour={a.colour} unit="mm" step={1} min={0.1} max={10000} value={sizes[i]!} onCommit={(mm) => times(mm / sizes[i]!)} />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {AXES.map((a, i) => (
+            <div key={a.label} className="flex items-center gap-1.5 text-[0.82rem]">
+              <Dab colour={a.colour} size={9} />
+              <span className="w-4 flex-none font-semibold">{a.label}</span>
+              <Decimal label={a.label} hideLabel unit="%" step={5} min={1} max={1000} value={scale[i]! * 100} onCommit={(pct) => axis(i, pct / 100)} />
+              <Decimal label={a.label} hideLabel unit="mm" step={1} min={0.1} max={10000} value={sizes[i]!} onCommit={(mm) => axis(i, (mm / raw[i]!) || 1)} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      <p className="tnum text-[0.76rem] text-quiet">
+        On the bed: {Math.round(onBed[0])} × {Math.round(onBed[1])} × {Math.round(onBed[2])} mm
+      </p>
+
+      <Chips cols={4}>
+        {[0.5, 1, 2].map((k) => (
+          <Chip key={k} disabled={same(k)} onClick={() => onScale([k, k, k])} title={k === 1 ? "Back to the size the file has" : `${k * 100}% of the file's size, every side`}>
+            {k * 100}%
+          </Chip>
+        ))}
+        <Chip onClick={() => times(fit)} disabled={Math.abs(fit - 1) < 1e-3} title="As big as fits on the bed, proportions kept">
+          Fit
+        </Chip>
+      </Chips>
       <Button size="s" onClick={onDone}>
         Done
       </Button>
@@ -646,7 +772,7 @@ function PartCopies({
 
   // What this stroke paints, from the button that started it: left adds, Shift + left keeps off, right removes.
   const strokeValue = useRef(PAINT_ENFORCE);
-  const paintAt = ({ event, body, triangle }: Hit) => {
+  const paintAt = ({ event, body, triangle }: Hit, item: Placed) => {
     const value = strokeValue.current;
     if (shape === "fill") {
       if (paintFill(geometry, mask, value, triangle, fillAngle)) setStrokes((n) => n + 1);
@@ -655,7 +781,9 @@ function PartCopies({
     const at = body.worldToLocal(event.point.clone());
     // The circle only paints faces turned towards you; the sphere paints everything inside it.
     const eye = shape === "circle" ? body.worldToLocal(get().camera.position.clone()).toArray() : null;
-    if (paintSphere(geometry, mask, value, triangle, at.toArray(), radius, eye)) setStrokes((n) => n + 1);
+    // The brush is in mm on the bed; the model's own units are stretched by its scale.
+    const [kx, ky, kz] = item.pose.scale ?? [1, 1, 1];
+    if (paintSphere(geometry, mask, value, triangle, at.toArray(), (radius * 3) / (kx + ky + kz), eye)) setStrokes((n) => n + 1);
   };
 
   /* ----- fill: the face under the pointer lights up ----- */
@@ -690,7 +818,7 @@ function PartCopies({
     // Laying flat is done to the picked copy only, not its twins.
     if (tool === "flat" && item.copy.id === chosen) {
       const region = kind === "out" ? undefined : regionAt(geometry, hit.triangle);
-      if (kind === "click" && region) onFlat(item.copy.id, layFlatRotation(region.normal, item.pose.rotation));
+      if (kind === "click" && region) onFlat(item.copy.id, layFlatRotation(region.normal, item.pose.rotation, item.pose.scale));
       else if (region !== side?.region) setSide(region ? { id: item.copy.id, region } : null);
     }
     if (tool === "paint") {
@@ -706,7 +834,7 @@ function PartCopies({
         if (kind === "down" && (hit.event.button === 0 || hit.event.button === 2)) {
           strokeValue.current = valueFor(hit.event, brush);
           painting.current = true;
-          paintAt(hit);
+          paintAt(hit, item);
           finish();
         }
         return;
@@ -717,7 +845,7 @@ function PartCopies({
         painting.current = true;
         (get().controls as { enabled: boolean } | null)!.enabled = false;
       }
-      if (kind !== "click" && painting.current) paintAt(hit);
+      if (kind !== "click" && painting.current) paintAt(hit, item);
     }
   };
 

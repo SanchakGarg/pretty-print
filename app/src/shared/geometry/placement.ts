@@ -5,32 +5,39 @@ import type { Bounds, LoadedModel, Placement, Quat, Vec2, Vec3 } from "./types";
 /*
  * Placement maths, all in slicer space (Z up, mm).
  *
- * A placement is { rotation, position }:
+ * A placement is { rotation, position, scale? }:
+ *   scale:    a stretch along the mesh's own axes about c, before it turns (none: 1, 1, 1);
  *   rotation: a quaternion applied to the raw mesh about the centre c of its raw bbox;
  *   position: the plate point [x, y] under the centre of the rotated bbox.
  * After rotating, the model drops so its lowest point sits on z = 0.
  *
- * Written as a transform: world = T · R · (p − c), with
- *   R(p − c)   the rotated points, whose bbox is B (centre b, lowest z  B.min.z),
+ * Written as a transform: world = T · R · S · (p − c), with
+ *   R·S(p − c) the stretched and rotated points, whose bbox is B (centre b, lowest z  B.min.z),
  *   T          a shift by (x − b.x, y − b.y, −B.min.z).
- * The viewer draws that as a pivot group at T with quaternion R, holding the
- * mesh offset by −c, so the gizmo turns the model about c.
+ * The viewer draws that as a pivot group at T with quaternion R and scale S,
+ * holding the mesh offset by −c, so the gizmo turns the model about c.
  */
 
 export const IDENTITY_QUAT: Quat = [0, 0, 0, 1];
+export const UNIT_SCALE: Vec3 = [1, 1, 1];
+
+/** Is this the scale the file came at? */
+export const isUnitScale = (s: Vec3) => s[0] === 1 && s[1] === 1 && s[2] === 1;
 
 const toQuaternion = (q: Quat) => new Quaternion(q[0], q[1], q[2], q[3]).normalize();
 const fromQuaternion = (q: Quaternion): Quat => [q.x, q.y, q.z, q.w];
 
 /**
- * The bbox of the mesh rotated by `rotation` about its raw bbox centre (the
- * centre maps to the origin). Walks every vertex, so memoise it per rotation.
+ * The bbox of the mesh stretched by `scale` and rotated by `rotation` about
+ * its raw bbox centre (the centre maps to the origin). Walks every vertex, so
+ * memoise it per rotation.
  */
-export function rotatedBounds(model: Pick<LoadedModel, "geometry" | "bounds">, rotation: Quat): Bounds {
+export function rotatedBounds(model: Pick<LoadedModel, "geometry" | "bounds">, rotation: Quat, scale: Vec3 = UNIT_SCALE): Bounds {
   const [cx, cy, cz] = model.bounds.center;
+  const [kx, ky, kz] = scale;
   const q = toQuaternion(rotation);
   if (q.equals(new Quaternion())) {
-    const [sx, sy, sz] = model.bounds.size;
+    const [sx, sy, sz] = [model.bounds.size[0] * kx, model.bounds.size[1] * ky, model.bounds.size[2] * kz];
     return boundsFrom([-sx / 2, -sy / 2, -sz / 2], [sx / 2, sy / 2, sz / 2]);
   }
   // Rotation matrix entries, so the loop is plain arithmetic.
@@ -52,9 +59,9 @@ export function rotatedBounds(model: Pick<LoadedModel, "geometry" | "bounds">, r
   let maxY = -Infinity;
   let maxZ = -Infinity;
   for (let i = 0; i < array.length; i += 3) {
-    const px = array[i] - cx;
-    const py = array[i + 1] - cy;
-    const pz = array[i + 2] - cz;
+    const px = (array[i] - cx) * kx;
+    const py = (array[i + 1] - cy) * ky;
+    const pz = (array[i + 2] - cz) * kz;
     const rx = m00 * px + m01 * py + m02 * pz;
     const ry = m10 * px + m11 * py + m12 * pz;
     const rz = m20 * px + m21 * py + m22 * pz;
@@ -70,17 +77,17 @@ export function rotatedBounds(model: Pick<LoadedModel, "geometry" | "bounds">, r
 
 const boundsCache = new WeakMap<BufferGeometry, Map<string, Bounds>>();
 
-/** rotatedBounds, remembered per geometry and rotation (the last 32 rotations of each geometry). */
-export function rotatedBoundsCached(model: Pick<LoadedModel, "geometry" | "bounds">, rotation: Quat): Bounds {
+/** rotatedBounds, remembered per geometry, rotation and scale (the last 32 of each geometry). */
+export function rotatedBoundsCached(model: Pick<LoadedModel, "geometry" | "bounds">, rotation: Quat, scale: Vec3 = UNIT_SCALE): Bounds {
   let byRotation = boundsCache.get(model.geometry);
   if (!byRotation) {
     byRotation = new Map();
     boundsCache.set(model.geometry, byRotation);
   }
-  const key = rotation.map((n) => n.toFixed(9)).join(",");
+  const key = [...rotation, ...scale].map((n) => n.toFixed(9)).join(",");
   let box = byRotation.get(key);
   if (!box) {
-    box = rotatedBounds(model, rotation);
+    box = rotatedBounds(model, rotation, scale);
     byRotation.set(key, box);
     if (byRotation.size > 32) byRotation.delete(byRotation.keys().next().value as string);
   }
@@ -97,6 +104,8 @@ export type PlacedTransform = {
   translation: Vec3;
   /** The pivot group's quaternion (R above). */
   rotation: Quat;
+  /** The pivot group's scale (S above). */
+  scale: Vec3;
   /** The mesh's offset inside the pivot (−c). */
   meshOffset: Vec3;
   /** The model's bbox on the plate, in slicer space. */
@@ -107,7 +116,8 @@ export type PlacedTransform = {
 
 /** Everything the viewer needs to draw a model at a placement. Pass `rotated` if you already have it. */
 export function placeModel(model: Pick<LoadedModel, "geometry" | "bounds">, placement: Placement, rotated?: Bounds): PlacedTransform {
-  const box = rotated ?? rotatedBoundsCached(model, placement.rotation);
+  const scale = placement.scale ?? UNIT_SCALE;
+  const box = rotated ?? rotatedBoundsCached(model, placement.rotation, scale);
   const [x, y] = placement.position;
   const lift = dropToBed(box);
   const translation: Vec3 = [x - box.center[0], y - box.center[1], lift];
@@ -115,6 +125,7 @@ export function placeModel(model: Pick<LoadedModel, "geometry" | "bounds">, plac
   return {
     translation,
     rotation: placement.rotation,
+    scale,
     meshOffset: [-cx, -cy, -cz],
     world: boundsFrom(
       [box.min[0] + translation[0], box.min[1] + translation[1], 0],
@@ -127,7 +138,7 @@ export function placeModel(model: Pick<LoadedModel, "geometry" | "bounds">, plac
 /**
  * The placement as one 4×4 matrix, column-major (three's Matrix4.elements):
  * it maps raw mesh coordinates (as in the file) to plate coordinates (mm, Z
- * up, origin at the plate's front-left corner). That is T · R · translate(−c).
+ * up, origin at the plate's front-left corner). That is T · R · S · translate(−c).
  * This is what goes to the slicer.
  */
 export function placementMatrix(model: Pick<LoadedModel, "geometry" | "bounds">, placement: Placement, rotated?: Bounds): number[] {
@@ -140,7 +151,7 @@ export function matrixOf(placed: PlacedTransform): number[] {
   const m = new Matrix4().compose(
     new Vector3(...placed.translation),
     toQuaternion(placed.rotation),
-    new Vector3(1, 1, 1),
+    new Vector3(...placed.scale),
   );
   m.multiply(new Matrix4().makeTranslation(...placed.meshOffset));
   return [...m.elements];
@@ -156,10 +167,12 @@ export function positionFromTranslation(translation: Vec3 | Vector3, rotated: Bo
  * The rotation that turns a face of the model (normal `faceNormal` in raw mesh
  * coordinates) to point straight down (−Z), applied on top of `current`. The
  * turn is the shortest one, so the model keeps its heading where it can.
+ * A stretched model's faces lean differently, so its normals are stretched
+ * the other way (normals take the inverse scale).
  */
-export function layFlatRotation(faceNormal: Vec3, current: Quat = IDENTITY_QUAT): Quat {
+export function layFlatRotation(faceNormal: Vec3, current: Quat = IDENTITY_QUAT, scale: Vec3 = UNIT_SCALE): Quat {
   const q = toQuaternion(current);
-  const n = new Vector3(...faceNormal).normalize().applyQuaternion(q);
+  const n = new Vector3(faceNormal[0] / scale[0], faceNormal[1] / scale[1], faceNormal[2] / scale[2]).normalize().applyQuaternion(q);
   const turn = new Quaternion().setFromUnitVectors(n, new Vector3(0, 0, -1));
   return fromQuaternion(turn.multiply(q).normalize());
 }

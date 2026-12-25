@@ -12,8 +12,12 @@ export type ModelFormat = "stl" | "3mf";
 /** An axis-aligned box in slicer space, in millimetres. */
 export type Bounds = { min: Vec3; max: Vec3; size: Vec3; center: Vec3 };
 
-/** Where a model sits: its rotation about its own bbox centre, and the plate point under the centre of its rotated bbox. */
-export type Placement = { rotation: Quat; position: Vec2 };
+/**
+ * Where a model sits: its rotation about its own bbox centre, and the plate
+ * point under the centre of its rotated bbox. `scale` stretches it along its
+ * own axes before it turns; none means as the file has it.
+ */
+export type Placement = { rotation: Quat; position: Vec2; scale?: Vec3 };
 
 /**
  * One mesh object of a 3MF, as it lands in the merged geometry. Triangles
