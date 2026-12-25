@@ -235,6 +235,11 @@ export type HotendOption = {
   side: number;
   /** "Right · 0.4 mm HS", "Rack 2 · 0.6 mm HH01". */
   label: string;
+  /** "Right", "Left", "Rack 2". */
+  name: string;
+  diameter: number | null;
+  /** The printer's word for its kind ("HS"), when said. */
+  kind: string | null;
   rack: boolean;
   /** Why this filament cannot print with it; null when it can. */
   blocked: string | null;
@@ -261,12 +266,13 @@ export function hotendOptions(live: PrinterState | null | undefined, needs: Plat
   let rack = 0;
   return hotendsOf(live).map((h) => {
     const side = h.mounted ?? 1;
-    const label = h.mounted == null ? `Rack ${(rack += 1)} · ${hotendWords(h)}` : `${SIDE[h.mounted]} · ${hotendWords(h)}`;
+    const name = h.mounted == null ? `Rack ${(rack += 1)}` : SIDE[h.mounted];
+    const label = `${name} · ${hotendWords(h)}`;
     const blocked =
       sizeProblem(h, needs.size) ??
       (feeds != null && side !== feeds ? `Its spool feeds the ${SIDE[feeds]!.toLowerCase()} nozzle.` : null) ??
       reachProblem({ index: side }, choices, needs.reach);
-    return { id: h.id, side, label, rack: h.mounted == null, blocked };
+    return { id: h.id, side, label, name, diameter: h.diameter, kind: h.type, rack: h.mounted == null, blocked };
   });
 }
 

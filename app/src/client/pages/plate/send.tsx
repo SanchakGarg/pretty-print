@@ -7,7 +7,7 @@ import { cheerBuddy, sadBuddy } from "@client/ui/creature";
 import { Dialog } from "@client/ui/overlay";
 import { FilamentChip } from "@client/ui/part-thumb";
 import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
-import { Select, Swatch } from "@client/ui/select";
+import { Swatch } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PlateView, PrinterView, SendInput, SendResult } from "@shared/api";
 import { formatDuration, formatGrams } from "@shared/format";
@@ -15,6 +15,7 @@ import { nozzleChoices, plateSize, sendProblem } from "@shared/nozzles";
 
 import { family } from "@shared/tray-match";
 
+import { FilamentBox, HotendPicker } from "./hotend-picker";
 import { ensurePrinterPicture } from "../plates/printer-picture";
 import { SyncButton } from "../printers/sync-button";
 import { filamentLines, hotendOptions, movesSide, sendInputFor, startHotend, zoneWords, type FilamentLine, type HotendOption } from "./send-rows";
@@ -203,13 +204,16 @@ function FilamentName({ line }: { line: FilamentLine }) {
 }
 
 /** A filament's problem or heads-up, under it. */
-function LineNote({ line }: { line: FilamentLine }) {
+function LineNote({ line, slot }: { line: FilamentLine; slot?: number }) {
   const words = line.problem ?? line.warning;
   if (!words) return null;
   return (
     <p className={`m-0 flex items-start gap-1.5 text-[0.8rem] font-semibold leading-snug ${line.problem ? "text-back-deep" : "text-run-deep"}`}>
       <PixelIcon name="warning" size={12} className="mt-[2px] flex-none" />
-      {words}
+      <span>
+        {slot != null && <span className="text-text">{slot}: </span>}
+        {words}
+      </span>
     </p>
   );
 }
@@ -238,40 +242,45 @@ function FilamentList({ lines }: { lines: FilamentLine[] }) {
 
 type HotendRow = { line: FilamentLine; options: HotendOption[]; chosen: HotendOption | undefined; moves: boolean };
 
-/** H2C: one row per filament, with the hotend to print it, as Bambu Studio has it. */
+/** H2C: one small box per filament (its number and colour as a spool), with the hotend to print it under it, as Bambu Studio has it. */
 function HotendTable({ rows, onPick }: { rows: HotendRow[]; onPick: (slot: number, id: number) => void }) {
+  const notes = rows.filter((r) => r.moves || r.line.problem || r.line.warning);
   return (
     <section aria-label="Filaments and nozzles" className="flex flex-col gap-2">
       <h3 className="font-hand m-0 text-[1rem] leading-none">Filaments and nozzles</h3>
-      <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {rows.map(({ line, options, chosen, moves }) => (
-          <li key={line.slot} className={`px grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1.5 p-2.5 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,15rem)] ${line.problem ? "bg-back-wash/60 [--px-c:var(--color-back)]" : "bg-card [--px-c:var(--color-ink)]"}`}>
-            <Swatch hex={line.filament.colourHex} size={22} />
-            <FilamentName line={line} />
-            <div className="col-span-2 sm:col-span-1">
-              {options.length ? (
-                <Select
-                  label={`Nozzle for ${line.filament.material} · ${line.filament.colourName}`}
-                  hideLabel
-                  size="s"
-                  value={chosen ? String(chosen.id) : null}
-                  placeholder="No nozzle can print it"
-                  onChange={(id) => onPick(line.slot, Number(id))}
-                  options={options.map((o) => ({ value: String(o.id), label: o.label, hint: o.blocked ?? undefined, disabled: Boolean(o.blocked) }))}
-                />
-              ) : (
-                <span className="text-[0.8rem] text-quiet">The printer has not said which nozzles are on.</span>
-              )}
-            </div>
-            {(moves || line.problem || line.warning) && (
-              <div className="col-span-2 flex flex-col gap-1 sm:col-span-3">
-                <LineNote line={line} />
-                {moves && <p className="m-0 text-[0.78rem] text-quiet">Sliced for the {line.filament.extruder === 0 ? "right" : "left"} nozzle: it is sliced again first.</p>}
-              </div>
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(8.25rem,1fr))] gap-2 p-0">
+        {rows.map(({ line, options, chosen }) => (
+          <li key={line.slot} className={`px flex min-w-0 flex-col gap-2 p-2 ${line.problem ? "bg-back-wash/60 [--px-c:var(--color-back)]" : "bg-card [--px-c:var(--color-ink)]"}`}>
+            <span className="flex min-w-0 items-center gap-2" title={[line.filament.colourName, line.place].filter(Boolean).join(" · ")}>
+              <FilamentBox slot={line.slot} colourHex={line.filament.colourHex} />
+              <span className="flex min-w-0 flex-col leading-tight">
+                <span className="truncate text-[0.88rem] font-semibold">{familyOf(line.filament.material)}</span>
+                <span className="truncate text-[0.74rem] text-quiet">{line.filament.colourName}</span>
+                {line.place && <span className="truncate text-[0.7rem] text-faint">{line.place}</span>}
+              </span>
+            </span>
+            {options.length ? (
+              <HotendPicker label={`Nozzle for ${line.slot}: ${line.filament.material} · ${line.filament.colourName}`} options={options} chosen={chosen} onPick={(id) => onPick(line.slot, id)} />
+            ) : (
+              <span className="text-[0.74rem] leading-snug text-quiet">The printer has not said which nozzles are on.</span>
             )}
           </li>
         ))}
       </ul>
+      {notes.length > 0 && (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {notes.map(({ line, moves }) => (
+            <li key={line.slot} className="flex flex-col gap-0.5">
+              <LineNote line={line} slot={line.slot} />
+              {moves && (
+                <p className="m-0 text-[0.78rem] text-quiet">
+                  <span className="font-semibold text-text">{line.slot}:</span> sliced for the {line.filament.extruder === 0 ? "right" : "left"} nozzle, so it is sliced again first.
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
