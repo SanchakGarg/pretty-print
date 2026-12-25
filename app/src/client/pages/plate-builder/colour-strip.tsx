@@ -32,6 +32,8 @@ type Props = {
   onSpool: (spool: Spool) => void;
   /** A filament of the plate that no loaded spool holds (it was loaded once, or never was). */
   onSlot: (slot: number) => void;
+  /** Why a spool can't be used on this plate; missing: when it is another material than the plate's. */
+  blocked?: (spool: Spool) => string | null;
   /** bar: a row under the paint bar; panel: in the settings panel, under the nozzles. */
   place?: "bar" | "panel";
 };
@@ -39,7 +41,7 @@ type Props = {
 const SHAPE = "rounded-[9px_4px_8px_5px/5px_8px_4px_9px]";
 const ON = "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]";
 
-export function ColourStrip({ spools, filaments, material, mode, picked, pickedCount, brush, onSpool, onSlot, place = "bar" }: Props) {
+export function ColourStrip({ spools, filaments, material, mode, picked, pickedCount, brush, onSpool, onSlot, blocked, place = "bar" }: Props) {
   // The plate's filaments no spool holds now: still colours on the plate, so they stay to pick.
   const loose = filaments.map((f, i) => ({ f, slot: i + 1 })).filter(({ f }) => !spools.some((s) => fromSpool(f, s)));
   const several = mode !== "one";
@@ -65,9 +67,8 @@ export function ColourStrip({ spools, filaments, material, mode, picked, pickedC
       </span>
       {spools.map((spool) => {
         const slot = slotOfSpool(filaments, spool);
-        const other = !sameMaterial(spool, material);
         const on = slot > 0 && markedSlot(slot);
-        const why = other ? `Holds ${family(spool.type) ?? spool.type}. This plate is ${family(material) ?? material}.` : null;
+        const why = blocked ? blocked(spool) : !sameMaterial(spool, material) ? `Holds ${family(spool.type) ?? spool.type}. This plate is ${family(material) ?? material}.` : null;
         return (
           <Chip
             key={spool.key}

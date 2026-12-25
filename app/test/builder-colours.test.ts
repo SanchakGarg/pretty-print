@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Printer } from "@client/pages/plate-builder/choices";
-import { canPaintColour, groupForPlates, nearestSpool, packFilaments, paletteName, rebind, spoolsOf, startFilaments, startOneFilament, withBase, withSpool } from "@client/pages/plate-builder/filaments";
+import { MIXED, canPaintColour, groupForPlates, materialOfSpool, nearestSpool, spoolClash, packFilaments, paletteName, rebind, spoolsOf, startFilaments, startOneFilament, withBase, withSpool } from "@client/pages/plate-builder/filaments";
 import type { PlateFilament } from "@shared/api";
 
 const printer = (over: Partial<Printer>): Printer =>
@@ -189,5 +189,44 @@ describe("plates per filament", () => {
       ["PLA", ["1", "2"]],
       ["PETG", ["3"]],
     ]);
+  });
+});
+
+describe("several kinds of filament on one plate", () => {
+  const nozzle = (i: number) => (i === 0 ? "right nozzle" : "left nozzle");
+
+  it("puts every material on one plate when each can have a nozzle of its own", () => {
+    const parts = [
+      { id: "a", material: "PLA", colourName: "Red" },
+      { id: "b", material: "PETG", colourName: "Black" },
+    ];
+    expect(groupForPlates(parts, true, 2).map((g) => [g.key, g.parts.length])).toEqual([[MIXED, 2]]);
+    // Three kinds on two nozzles: one plate per material, as before.
+    expect(groupForPlates([...parts, { id: "c", material: "TPU", colourName: "Red" }], true, 2)).toHaveLength(3);
+    // One nozzle: one plate per material and colour.
+    expect(groupForPlates(parts, false, 1)).toHaveLength(2);
+  });
+
+  it("never puts two kinds on one nozzle", () => {
+    const spools = spoolsOf(h2c);
+    const petg = spools.find((s) => s.tray === 5)!;
+    const redOnRight = withSpool([], h2c, spools.find((s) => s.tray === 0)!, "PLA").filaments;
+    expect(spoolClash(redOnRight, petg, nozzle)).toBeNull();
+    const blueOnLeft = withSpool([], h2c, spools.find((s) => s.tray === 4)!, "PLA").filaments;
+    expect(spoolClash(blueOnLeft, petg, nozzle)).toBe("PLA and PETG can't share the left nozzle: one nozzle prints one kind of filament.");
+    expect(materialOfSpool(petg)).toBe("PETG");
+  });
+
+  it("starts a mixed plate on spools that keep each nozzle to one kind", () => {
+    const { filaments, base } = startFilaments(h2c, "PLA", [
+      { id: "a", material: "PLA", colourName: "Blue", colourHex: "#3070E0" },
+      { id: "b", material: "PETG", colourName: "Black", colourHex: "#2B2B2B" },
+    ], "");
+    // Blue PLA is on the left, where the PETG is too: PETG gets its own slot, the blue part waits on a clash-free spool.
+    expect(filaments.map((f) => f.material)).toContain("PETG");
+    const sides = new Map<number, Set<string>>();
+    for (const f of filaments) if (f.extruder != null) sides.set(f.extruder, (sides.get(f.extruder) ?? new Set()).add(f.material));
+    for (const kinds of sides.values()) expect(kinds.size).toBe(1);
+    expect(Object.keys(base)).toEqual(["a", "b"]);
   });
 });

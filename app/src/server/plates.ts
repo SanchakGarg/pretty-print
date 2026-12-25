@@ -1,4 +1,4 @@
-import { clampColour, filamentsOf, plateSlotsUsed } from "@shared/plate-filaments";
+import { clampColour, filamentsOf, mixupWords, nozzleMixup, plateSlotsUsed } from "@shared/plate-filaments";
 import { TransactionRollbackError, and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { getLink } from "@server/bambu/monitor";
@@ -14,7 +14,7 @@ import { extruderAreasFor, reachOfSlice } from "@server/reach";
 import { SlicerError, catalogue, slicePlate, type SliceRequest, sliceProgress, slicerHealth } from "@server/slicer";
 import type { NewPlateInput, Person, PlateDetail, PlateFilament, PlateView, SendInput, SlicingView } from "@shared/api";
 import { colourOf } from "@shared/filaments";
-import { nozzleCount } from "@shared/nozzles";
+import { nozzleCount, nozzleLabel } from "@shared/nozzles";
 import { machineFor, reportedSizes, reportsNozzleOf, sameSize, sizesOf } from "@shared/nozzle-sizes";
 import { stemOf, tidyPlateName, uniqueNames } from "@shared/plate-name";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -331,6 +331,9 @@ export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "fil
     throw new HttpError(400, "The first colour of the plate does not match the plate's own filament. Pick it again.");
   }
   if (list.length > 1 && !canPaintColour(printer)) throw new HttpError(409, ONE_COLOUR_ONLY, { filaments: ONE_COLOUR_ONLY });
+  // Kinds of filament may mix on a plate, but never on one nozzle or toolhead.
+  const mixup = nozzleMixup(list, list.map((f) => f.extruder));
+  if (mixup) throw new HttpError(409, mixupWords(mixup, `the ${nozzleLabel({ link: linkKindOf(printer) }, mixup.extruder, 2).toLowerCase().replace(/^t(\d)/, "T$1")}`));
   return list.map((f, i) => {
     // A colour from the list gives its own hex; any other keeps the one it came with (a spool's own colour).
     const known = colourOf(f.material, f.colourName);

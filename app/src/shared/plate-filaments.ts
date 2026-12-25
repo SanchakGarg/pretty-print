@@ -1,4 +1,5 @@
 import type { ColourPaint, PartPaint, PlateFilament } from "./api";
+import { family } from "./tray-match";
 
 /*
  * A plate's filaments, one per slicer slot (slot 1 is filaments[0]), and the
@@ -55,3 +56,24 @@ export function clampColour(colour: ColourPaint | undefined, count: number): Col
   const slots = Object.fromEntries(Object.entries(colour.slots).filter(([slot, tris]) => Number(slot) >= 1 && Number(slot) <= count && Number(slot) !== base && tris.length > 0));
   return { base, slots };
 }
+
+/**
+ * The first nozzle or toolhead that would print two kinds of filament (PLA and PETG), or null when none
+ * would: one nozzle prints one kind. `extruders[i]` is filament i's nozzle (null: not tied to one yet).
+ */
+export function nozzleMixup(filaments: ReadonlyArray<Pick<PlateFilament, "material">>, extruders: ReadonlyArray<number | null | undefined>): { extruder: number; materials: string[] } | null {
+  const kinds = new Map<number, string[]>();
+  filaments.forEach((f, i) => {
+    const e = extruders[i];
+    if (e == null) return;
+    const kind = family(f.material) ?? f.material;
+    const list = kinds.get(e) ?? [];
+    if (!list.includes(kind)) list.push(kind);
+    kinds.set(e, list);
+  });
+  for (const [extruder, materials] of kinds) if (materials.length > 1) return { extruder, materials };
+  return null;
+}
+
+/** "PLA and PETG can't share the left nozzle: one nozzle prints one kind of filament." */
+export const mixupWords = (m: { materials: string[] }, where: string) => `${m.materials.join(" and ")} can't share ${where}: one nozzle prints one kind of filament.`;

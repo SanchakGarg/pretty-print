@@ -41,7 +41,7 @@ import { Tabs } from "@client/ui/tabs";
 import { useToast } from "@client/ui/toast";
 import { slicerName, type AfterSave, type ArrangeInput, type ColourPaint, type NewPlateInput, type PartView, type PlateDetail, type PlateFilament, type PrintOptions, type SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
-import { COLOUR_PAINT_OFF } from "@shared/nozzles";
+import { COLOUR_PAINT_OFF, nozzleLabel } from "@shared/nozzles";
 import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
 import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
@@ -53,7 +53,7 @@ import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
 import { ColourStrip } from "./colour-strip";
-import { canPaintColour, fromSpool, nearestSpool, packFilaments, rebind, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
+import { canPaintColour, fromSpool, lookOf, materialOfSpool, nearestSpool, packFilaments, rebind, sameMaterial, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
@@ -227,7 +227,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         if (!canPaintColour(printer)) return [t.key, { filaments: [startOneFilament(printer, t.material, t.colourName, t.colourHex, profile)], base: {} as Record<string, number> }];
         const asked = t.parts.flatMap((p) => {
           const part = known.get(p.id)?.part;
-          return part ? [{ id: p.id, colourName: part.colourName, colourHex: part.colourHex }] : [];
+          return part ? [{ id: p.id, material: part.material, colourName: part.colourName, colourHex: part.colourHex }] : [];
         });
         return [t.key, startFilaments(printer, t.material, asked, profile)];
       }),
@@ -363,9 +363,25 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: spoolProfile(loaded, spool, here.material), spoolColourId: null } }));
       return;
     }
-    const got = withSpool(filaments[tab] ?? [], loaded, spool, here.material);
+    const why = spoolBlocked(spool);
+    if (why) return toast.note(why);
+    const got = withSpool(filaments[tab] ?? [], loaded, spool, materialOfSpool(spool) ?? here.material);
     if (got.filaments.length !== (filaments[tab] ?? []).length) setFilamentsOf(tab, got.filaments);
     applySlot(got.slot);
+  };
+  /** "left nozzle", "T2". */
+  const nozzleName = (index: number) => {
+    const name = nozzleLabel(lookOf(printer, viewFor(printer.code)), index, 2);
+    return /^T\d/.test(name) ? name : name.toLowerCase();
+  };
+  /**
+   * Why a loaded spool can't go on this plate. Several nozzles: kinds of filament mix, but never on one
+   * nozzle; one nozzle: it must be the plate's material.
+   */
+  const spoolBlocked = (spool: Spool): string | null => {
+    if (!colourHere) return sameMaterial(spool, here.material) ? null : `Holds ${spool.type}. This plate is ${here.material}.`;
+    if (!materialOfSpool(spool)) return `Holds ${spool.type}, which plates here don't print with.`;
+    return spoolClash(filaments[tab] ?? [], spool, nozzleName);
   };
 
   const pick = useCallback((id: string | null, adding = false) => {
@@ -628,9 +644,10 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       const spools = spoolsHere(tab);
       for (const p of picks) {
         if (layout.paint[p.part.id]) continue;
-        const spool = nearestSpool(spools, here.material, p.part.colourHex);
+        const now = list;
+        const spool = nearestSpool(spools, p.part.material, p.part.colourHex, (sp) => !spoolClash(now, sp, nozzleName));
         if (!spool) continue;
-        const got = withSpool(list, printer, spool, here.material);
+        const got = withSpool(list, printer, spool, p.part.material);
         list = got.filaments;
         paintFor.set(p.part.id, { ...EMPTY_PAINT, colour: { base: got.slot, slots: {} } });
       }
@@ -733,7 +750,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   const label = (key: string) => {
     const t = tabs.find((x) => x.key === key)!;
-    return t.merged ? t.material : `${t.material} · ${t.colourName}`;
+    if (!t.merged) return `${t.material} · ${t.colourName}`;
+    // A plate of several kinds of filament names them all.
+    return [...new Set([t.material, ...(filaments[key] ?? []).map((f) => f.material)])].join(" + ");
   };
   const filled = tabs.filter((t) => layouts[t.key]!.copies.length > 0);
   const several = tabs.length > 1;
@@ -821,7 +840,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       spoolColourId: first.spoolColourId ?? null,
       extruder: c.extruder,
       nozzle: c.nozzle,
-      filament: t.material,
+      filament: first.material,
       colourName: first.colourName,
       filaments: packed.filaments,
       bedType: c.bedType,
@@ -1048,6 +1067,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     brush,
     onSpool: pickSpool,
     onSlot: (slot: number) => colourHere && applySlot(slot),
+    blocked: spoolBlocked,
   };
   // The panel lists AMS spools only: a toolhead printer's filaments are already on its toolheads there.
   const amsSpools = spoolsHere(tab).filter((s) => s.tray !== null);
@@ -1388,7 +1408,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             <h2 className="mb-3 text-[1rem] font-bold">{several ? `${label(tab)} plate` : "Print settings"}</h2>
             <Panel
               options={options}
-              material={here.material}
+              // Slot 1's material: on a plate of several kinds, the profile picked here is slot 1's.
+              material={(colourHere && filaments[tab]?.[0]?.material) || here.material}
               colourHex={here.colourHex}
               colourName={here.colourName}
               printerView={printerView}
@@ -1426,7 +1447,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         plate={{
           what: tidyPlateName(names[tab]),
           code: codes[tab],
-          filament: here.material,
+          filament: packedOf(tab).filaments[0]?.material ?? here.material,
           colourName: here.colourName,
           colourHex: here.colourHex,
           filaments: packedOf(tab).filaments,

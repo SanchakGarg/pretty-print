@@ -14,7 +14,8 @@ import { filamentKey } from "@shared/progress";
 
 import { Builder, type Known, type Start } from "./builder";
 import { choicesOf, loadRemembered, startChoices } from "./choices";
-import { canPaintColour, groupForPlates } from "./filaments";
+import { canPaintColour, groupForPlates, lookOf } from "./filaments";
+import { nozzleCount } from "@shared/nozzles";
 import { editNumbers, extraNumbers, waitingNumbers } from "./copies";
 import { canReprint } from "./offers";
 
@@ -107,7 +108,8 @@ function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[];
     const first = startChoices(options, found[0]!.material, found.map(({ part, copies }) => ({ size: part.size ?? null, copies: copies.length })), loadRemembered(userId));
     const printer = options.find((p) => p.code === first.printerCode);
     const merged = Boolean(printer && canPaintColour(printer));
-    const tabs = groupForPlates(found, merged).map((g) => ({
+    const groups = groupForPlates(found, merged, printer ? nozzleCount(lookOf(printer), null) : 1);
+    const tabs = groups.map((g) => ({
       key: g.key,
       material: g.material,
       colourName: g.colourName,
@@ -115,7 +117,7 @@ function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[];
       parts: g.parts.map(({ part, copies }) => ({ id: part.id, copies })),
       merged,
     }));
-    const known: Known[] = found.map(({ job, part, copies, pool }) => ({ part, jobTitle: job.title, tab: merged ? part.material : filamentKey(part), pool: [...new Set([...pool, ...copies])] }));
+    const known: Known[] = found.map(({ job, part, copies, pool }) => ({ part, jobTitle: job.title, tab: groups.find((g) => g.parts.some((x) => x.part.id === part.id))?.key ?? (merged ? part.material : filamentKey(part)), pool: [...new Set([...pool, ...copies])] }));
     return { tabs, known, skipped: wanted.filter((code) => !found.some((f) => f.part.code === code)) };
   });
 

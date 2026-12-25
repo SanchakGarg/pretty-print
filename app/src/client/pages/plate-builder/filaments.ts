@@ -1,7 +1,7 @@
 import type { ColourPaint, PartPaint, PlateFilament, PrinterView } from "@shared/api";
-import { colourOf, filamentById } from "@shared/filaments";
+import { FILAMENT_IDS, colourOf, filamentById } from "@shared/filaments";
 import { colourPaintAllowed } from "@shared/nozzles";
-import { plateSlotsUsed } from "@shared/plate-filaments";
+import { mixupWords, nozzleMixup, plateSlotsUsed } from "@shared/plate-filaments";
 import { groupByFilament } from "@shared/progress";
 import { colourDistance, family } from "@shared/tray-match";
 
@@ -73,11 +73,29 @@ export const canPaintColour = (printer: Pick<Printer, "code" | "look" | "engine"
 /** A spool of this material (any PLA for PLA). */
 export const sameMaterial = (spool: Pick<Spool, "type">, material: string) => Boolean(spool.type) && family(spool.type) === family(material);
 
-/** The loaded spool of this material nearest to a colour, or null when none of it is loaded. */
-export function nearestSpool(spools: readonly Spool[], material: string, colourHex: string): Spool | null {
+/** The material people ask for ("PETG") that a spool holds ("PETG-CF" is PETG), or null when it is none of them. */
+export function materialOfSpool(spool: Pick<Spool, "type">): string | null {
+  const kind = family(spool.type);
+  return kind && FILAMENT_IDS.includes(kind) ? kind : null;
+}
+
+/**
+ * Why a spool can't join the plate's filaments: it would put two kinds of filament on one nozzle or toolhead.
+ * Null when it can (or it is already one of them).
+ */
+export function spoolClash(filaments: readonly PlateFilament[], spool: Spool, nozzleName: (index: number) => string): string | null {
+  if (slotOfSpool(filaments, spool) || spool.extruder === null) return null;
+  const material = materialOfSpool(spool) ?? spool.type ?? "";
+  const list = [...filaments, { material }];
+  const mixup = nozzleMixup(list, [...filaments.map((f) => f.extruder), spool.extruder]);
+  return mixup ? mixupWords(mixup, `the ${nozzleName(mixup.extruder)}`) : null;
+}
+
+/** The loaded spool of this material nearest to a colour, or null when none of it is loaded. `ok` can rule spools out. */
+export function nearestSpool(spools: readonly Spool[], material: string, colourHex: string, ok: (spool: Spool) => boolean = () => true): Spool | null {
   let best: { spool: Spool; d: number } | null = null;
   for (const spool of spools) {
-    if (!sameMaterial(spool, material)) continue;
+    if (!sameMaterial(spool, material) || !ok(spool)) continue;
     const d = spool.colourHex ? colourDistance(spool.colourHex, colourHex) : 999;
     if (!best || d < best.d) best = { spool, d };
   }
@@ -137,7 +155,8 @@ export function withSpool(filaments: readonly PlateFilament[], printer: Printer,
 }
 
 /** What a part asked for. */
-export type Asked = { id: string; colourName: string; colourHex: string };
+/** `material`: the part's own, when it is not the plate's. */
+export type Asked = { id: string; material?: string; colourName: string; colourHex: string };
 
 /**
  * The filaments a plate starts with on a printer that paints colour, and each part's base slot: the loaded
@@ -148,19 +167,31 @@ export function startFilaments(printer: Printer, material: string, parts: readon
   const spools = spoolsOf(printer);
   let filaments: PlateFilament[] = [];
   const base: Record<string, number> = {};
-  for (const part of parts) {
-    const spool = nearestSpool(spools, material, part.colourHex);
+  const all = parts.map((p) => ({ ...p, material: p.material ?? material }));
+  // The material with the fewest spools loaded picks first, so it gets a nozzle; the plate's own wins a tie.
+  const loadedOf = (m: string) => spools.filter((sp) => sameMaterial(sp, m)).length;
+  const ordered = [...all].sort((a, b) => loadedOf(a.material) - loadedOf(b.material) || Number(b.material === material) - Number(a.material === material));
+  for (const part of ordered) {
+    // Never two kinds of filament on one nozzle.
+    const spool = nearestSpool(spools, part.material, part.colourHex, (sp) => !spoolClash(filaments, sp, String));
     if (!spool) continue;
-    const next = withSpool(filaments, printer, spool, material);
+    const next = withSpool(filaments, printer, spool, part.material);
     filaments = next.filaments;
     base[part.id] = next.slot;
   }
-  if (filaments.length === 0) {
-    const first = parts[0];
-    filaments.push(looseFilament(material, first?.colourName ?? "Black", first?.colourHex ?? "#2b2b2b", profile));
+  // A part with no spool it can use: its own colour, tied to no spool (Send finds one), never another material's slot.
+  for (const part of ordered) {
+    if (base[part.id]) continue;
+    if (filaments.length > 0 && filaments.some((f) => f.material === part.material) === false) {
+      filaments = [...filaments, looseFilament(part.material, part.colourName, part.colourHex, bestFilament(printer, part.material, colourOf(part.material, part.colourName)?.id ?? null))];
+      base[part.id] = filaments.length;
+      continue;
+    }
+    if (filaments.length === 0) filaments.push(looseFilament(part.material, part.colourName, part.colourHex, profile));
+    base[part.id] = filaments.findIndex((f) => f.material === part.material) + 1 || 1;
   }
-  for (const part of parts) base[part.id] ??= 1;
-  return { filaments, base };
+  if (filaments.length === 0) filaments.push(looseFilament(material, "Black", "#2b2b2b", profile));
+  return { filaments, base: Object.fromEntries(parts.map((p) => [p.id, base[p.id] ?? 1])) };
 }
 
 /**
@@ -227,12 +258,18 @@ export function withBase(paint: PartPaint, slot: number): PartPaint {
 /** The colour (hex) each slot is drawn in, slot 1 first. */
 export const slotColours = (filaments: readonly PlateFilament[]) => filaments.map((f) => f.colourHex);
 
+/** The tab key of a plate that mixes materials. */
+export const MIXED = "Mixed";
+
 /**
- * Parts sorted into plates: one per material and colour, or on a printer that paints colour (several nozzles
- * or toolheads) one per material, keyed by the material alone.
+ * Parts sorted into plates: one per material and colour; or on a printer that paints colour (several nozzles
+ * or toolheads) every part on one plate, as long as each kind of filament can have a nozzle of its own
+ * (`kinds`: how many nozzles or toolheads), else one plate per material, keyed by the material alone.
  */
-export function groupForPlates<P extends { material: string; colourName: string }>(parts: readonly P[], merged: boolean) {
+export function groupForPlates<P extends { material: string; colourName: string }>(parts: readonly P[], merged: boolean, kinds = 1) {
   if (!merged) return groupByFilament(parts);
+  const materials = [...new Set(parts.map((p) => p.material))];
+  if (materials.length > 1 && materials.length <= kinds) return [{ key: MIXED, material: parts[0]!.material, colourName: parts[0]!.colourName, parts: [...parts] }];
   const groups = new Map<string, { key: string; material: string; colourName: string; parts: P[] }>();
   for (const part of parts) {
     let group = groups.get(part.material);
