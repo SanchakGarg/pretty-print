@@ -36,26 +36,3 @@ export function rangeLine(page: number, pageSize: number, total: number) {
   const last = Math.min(total, page * pageSize);
   return `${first}–${last} of ${total}`;
 }
-
-/** A reported key, "nozzle_temper" or "bedTemp", as words: "Nozzle temper", "Bed temp". */
-export function keyWords(key: string) {
-  const spaced = key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_.-]+/g, " ")
-    .trim()
-    .toLowerCase();
-  return spaced ? spaced[0]!.toUpperCase() + spaced.slice(1) : key;
-}
-
-/** A reported value, tidy: numbers as they are, lists joined, objects as short JSON. */
-export function valueWords(value: unknown): string {
-  if (value == null || value === "") return "—";
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  if (typeof value === "number" || typeof value === "string") return String(value);
-  if (Array.isArray(value) && value.every((v) => v == null || typeof v !== "object")) return value.map((v) => valueWords(v)).join(", ");
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}

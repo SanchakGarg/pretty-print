@@ -10,13 +10,12 @@ import { EmptyState } from "@client/ui/scene";
 import { Fact, Skeleton } from "@client/ui/surface";
 
 import { Filaments, Grams, RunStatus, dateLine } from "./table";
-import { keyWords, runLength, valueWords } from "./words";
+import { runLength } from "./words";
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /**
- * A print started on the printer itself: what the portal knows about it, and
- * everything the printer reported, as a list.
+ * A print started on the printer itself: what the portal knows about it.
  */
 export function RunDrawer({ id, seed, onClose }: { id: string | null; seed?: RunView; onClose: () => void }) {
   // Keep showing the last run while the drawer slides away.
@@ -25,7 +24,6 @@ export function RunDrawer({ id, seed, onClose }: { id: string | null; seed?: Run
   const shown = id ?? last.current;
   const query = useRun(shown);
   const run: RunView | undefined = query.data ?? (seed?.id === shown ? seed : undefined);
-  const reported = query.data?.reported;
 
   return (
     <Drawer open={Boolean(id)} onClose={onClose} title={run?.name ?? ""} kicker={run && <Tag>{run.source === "printer" ? "On the printer" : "Portal"}</Tag>}>
@@ -76,29 +74,6 @@ export function RunDrawer({ id, seed, onClose }: { id: string | null; seed?: Run
             )}
           </dl>
 
-          <section>
-            <h3 className="mb-2 text-[0.78rem] font-semibold uppercase tracking-[0.06em] text-faint">What the printer said</h3>
-            {reported ? (
-              Object.keys(reported).length === 0 ? (
-                <p className="text-[0.9rem] text-quiet">Nothing more.</p>
-              ) : (
-                <dl className="px px-card divide-y divide-rule/70 text-[0.88rem]">
-                  {Object.entries(reported).map(([key, value]) => (
-                    <div key={key} className="grid grid-cols-[minmax(8rem,40%)_1fr] gap-3 px-3 py-1.5">
-                      <dt className="text-quiet" title={key}>
-                        {keyWords(key)}
-                      </dt>
-                      <dd className="m-0 break-all font-mono text-[0.82rem]">{valueWords(value)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )
-            ) : query.error ? (
-              <p className="text-[0.9rem] text-quiet">{query.error.message}</p>
-            ) : (
-              <Skeleton className="h-24" />
-            )}
-          </section>
         </div>
       ) : query.error ? (
         <EmptyState art="error" title={query.error instanceof RequestError && query.error.status === 404 ? "This print is not here" : "This print did not load"} size="s">

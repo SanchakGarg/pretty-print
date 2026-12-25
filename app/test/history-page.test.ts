@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { historyQuery, isFiltered, readHistoryParams, writeHistoryParams } from "@client/pages/history/params";
-import { keyWords, progressLine, rangeLine, runLength, valueWords } from "@client/pages/history/words";
+import { progressLine, rangeLine, runLength } from "@client/pages/history/words";
 
 describe("history params", () => {
   it("reads and writes the address bar, dropping what is not valid", () => {
@@ -34,14 +34,5 @@ describe("history words", () => {
     expect(runLength({ startedAt, endedAt: "2026-12-23T11:10:00Z", status: "printed" })).toBe("1 h 10 min");
     expect(runLength({ startedAt, endedAt: null, status: "printing" }, Date.parse("2026-12-23T10:14:00Z"))).toBe("14 min");
     expect(runLength({ startedAt, endedAt: null, status: "failed" })).toBeNull();
-  });
-
-  it("tidies what the printer reported", () => {
-    expect(keyWords("nozzle_temper")).toBe("Nozzle temper");
-    expect(keyWords("bedTemp")).toBe("Bed temp");
-    expect(valueWords(null)).toBe("—");
-    expect(valueWords(true)).toBe("yes");
-    expect(valueWords([1, 2])).toBe("1, 2");
-    expect(valueWords({ a: 1 })).toBe('{"a":1}');
   });
 });
