@@ -1,0 +1,53 @@
+/*
+ * The wrapped story: cards slide in from the side you are heading, bars grow
+ * in like marker strokes, and a doodle or two bobs about. Everything here is
+ * off under reduced motion (styles.css also collapses animations globally).
+ */
+@keyframes wrapped-in-next {
+  from {
+    opacity: 0;
+    transform: translateX(26px) rotate(0.35deg);
+  }
+}
+@keyframes wrapped-in-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-26px) rotate(-0.35deg);
+  }
+}
+@keyframes wrapped-bar-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes wrapped-bar-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wrapped-in[data-dir="next"] {
+    animation: wrapped-in-next 340ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  }
+  .wrapped-in[data-dir="prev"] {
+    animation: wrapped-in-prev 340ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  }
+  .wrapped-bar-x {
+    transform-origin: left center;
+    animation: wrapped-bar-x 650ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--bar-delay, 0ms) both;
+  }
+  .wrapped-bar-y {
+    transform-origin: center bottom;
+    animation: wrapped-bar-y 650ms cubic-bezier(0.2, 0.8, 0.25, 1) var(--bar-delay, 0ms) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wrapped-in,
+  .wrapped-bar-x,
+  .wrapped-bar-y {
+    animation: none !important;
+    transform: none !important;
+  }
+}
