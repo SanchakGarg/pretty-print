@@ -1,7 +1,7 @@
 import { boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 // Relative, not "@shared/": drizzle-kit loads this file without the app's aliases.
-import type { SendInput } from "../../shared/api";
+import type { PartPaint, PlateFilament, SendInput } from "../../shared/api";
 import type { PrinterBed } from "../../shared/geometry/printers";
 import type { RunFilament, RunStatus } from "../../shared/history";
 import type { PrinterLook } from "../../shared/printer-look";
@@ -245,6 +245,8 @@ export const plates = pgTable(
      * each object and the printer's per-nozzle areas (an H2C's left-only strip). Null: any nozzle can.
      */
     reach: jsonb("reach").$type<number[]>(),
+    /** Every filament it prints with, slot 1 first (several on H2C and U1 plates). Null on plates from before: one, from the columns above. */
+    filaments: jsonb("filaments").$type<PlateFilament[]>(),
     error: text("error"),
     errorDetail: text("error_detail"),
 
@@ -280,7 +282,7 @@ export const plateParts = pgTable(
     partId: uuid("part_id")
       .notNull()
       .references(() => jobParts.id),
-    paint: jsonb("paint").$type<{ enforce: number[]; block: number[] }>().notNull(),
+    paint: jsonb("paint").$type<PartPaint>().notNull(),
     position: integer("position").notNull().default(0),
   },
   (t) => [uniqueIndex("plate_parts_plate_part").on(t.plateId, t.partId), index("plate_parts_part").on(t.partId)],

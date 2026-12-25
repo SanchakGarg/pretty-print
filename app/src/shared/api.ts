@@ -250,6 +250,8 @@ export type PlateView = {
   nozzle: string | null;
   /** The nozzles that reach every part of it, from its last slice (an H2C's left-only strip). Null: any. */
   reach: number[] | null;
+  /** Every filament it prints with, slot 1 first. One entry on a one-colour plate. */
+  filaments: PlateFilament[];
   bedType: string;
   settings: PrintSettings;
   notes: string;
@@ -283,6 +285,37 @@ export type PlateView = {
   finishedAt: string | null;
 };
 
+/**
+ * One filament a plate prints with: filament slot n (counted from 1) in the
+ * slicer is `filaments[n - 1]`. A one-colour plate has exactly one, the same
+ * as its `filament`, `colourName`, `colourHex` and `filamentPreset`.
+ */
+export type PlateFilament = {
+  material: string;
+  colourName: string;
+  colourHex: string;
+  /** The filament profile it is sliced with. */
+  profile: string;
+  /** Whose colour settings: null follows the loaded spool, "none" uses none, else a colour id. */
+  spoolColourId?: string | null;
+  /** Bambu: the AMS tray it feeds from (an ams_mapping index). Null: not tied to a tray (picked at send, or no AMS). */
+  tray: number | null;
+  /** The nozzle (H2: 0 right, 1 left) or toolhead (U1: 0 is T1) it prints with. Null: the slicer's choice. */
+  extruder: number | null;
+  /** H2C: the hotend picked for it (a rack id from the printer's report), when one was. */
+  hotend?: number | null;
+};
+
+/**
+ * Colour painted on a part (H2C and U1 plates only): the slot the whole part
+ * prints in, and the triangles painted in other slots, keyed by slot number
+ * ("2": [...]). Same canonical triangle order as support paint.
+ */
+export type ColourPaint = { base: number; slots: Record<string, number[]> };
+
+/** Everything painted on one part on a plate, shared by every copy of it. */
+export type PartPaint = { enforce: number[]; block: number[]; colour?: ColourPaint };
+
 /** `extra`: a copy beyond what its job asked for (a reprint). */
 export type PlateObjectView = { id: string; code: string; n: number; partId: string; matrix: number[]; extra: boolean };
 
@@ -296,7 +329,7 @@ export type PlateDetail = PlateView & {
     modelFormat: ModelFormat;
     meshUrl: string;
     colourHex: string;
-    paint: { enforce: number[]; block: number[] };
+    paint: PartPaint;
     objects: PlateObjectView[];
   }>;
 };
@@ -331,7 +364,7 @@ export type SlicingView = {
  * beyond what its job asked for (a reprint): they need no waiting copies and
  * do not count towards the job. Only for jobs in the queue or done.
  */
-export type PlatePartInput = { partId: string; paint: { enforce: number[]; block: number[] }; matrices: number[][]; extras?: number };
+export type PlatePartInput = { partId: string; paint: PartPaint; matrices: number[][]; extras?: number };
 
 /** What happens once a plate is saved: keep it unsliced, slice it (the default), or slice it and send it to its printer. */
 export type AfterSave = "save" | "slice" | "send";
@@ -348,6 +381,11 @@ export type NewPlateInput = {
   nozzle?: string | null;
   filament: string;
   colourName: string;
+  /**
+   * Several colours (H2C and U1 plates): every filament, slot 1 first. Slot 1 must agree with `filament`,
+   * `colourName` and `filamentPreset`. Missing: one filament, made from those.
+   */
+  filaments?: PlateFilament[];
   bedType: string;
   settings: PrintSettings;
   notes: string;
@@ -382,6 +420,11 @@ export type SendInput = {
    * Missing: the plate's own.
    */
   extruder?: number | null;
+  /**
+   * H2C: the nozzle each filament prints with, one per plate filament in slot order (tray and hotend may be
+   * changed too). A filament moved to the other side (left/right) means slicing it again first.
+   */
+  filaments?: Array<{ tray: number | null; extruder: number | null; hotend?: number | null }>;
 };
 /**
  * POST /plates/:code/send answers the plate as before, plus `warning`: set when

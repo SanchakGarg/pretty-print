@@ -33,6 +33,20 @@ export type NozzleReading = {
   diameter?: number | null;
 };
 
+/**
+ * One hotend an H2C knows about: the two on the carriages (`mounted` 0 right, 1 left) and the ones waiting in
+ * its nozzle rack (`mounted` null). From device.nozzle.info[]; `id` is the printer's own.
+ */
+export type HotendReading = {
+  id: number;
+  diameter: number | null;
+  /** The printer's word for it: "HS" hardened steel, "HH01" high flow… Null when not said. */
+  type: string | null;
+  /** Wear in percent, when reported. */
+  wear?: number | null;
+  mounted: 0 | 1 | null;
+};
+
 export type ToolheadReading = {
   index: number;
   temp: number | null;
@@ -91,6 +105,8 @@ export type PrinterState = {
   nozzles?: NozzleReading[];
   /** The nozzle in use: 0 right, 1 left. Null while it is changing nozzles, or if it has not said. */
   activeNozzle?: number | null;
+  /** Every hotend, mounted and in the rack (the H2C). Missing on printers without a rack. */
+  hotends?: HotendReading[];
   /** The lowest and highest each heater may be set to, when the printer says (nozzle_temp_range, bed_temp_range). */
   tempRanges?: { nozzle: [number, number] | null; bed: [number, number] | null };
   /** Which axes know where they are since it was switched on (home_flag). Null if it has not said. */

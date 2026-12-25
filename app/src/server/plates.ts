@@ -1,3 +1,4 @@
+import { filamentsOf } from "@shared/plate-filaments";
 import { TransactionRollbackError, and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { getLink } from "@server/bambu/monitor";
@@ -112,6 +113,7 @@ export function toPlateView(plate: PlateRow): PlateView {
     extruder: plate.extruder,
     nozzle: plate.nozzle,
     reach: plate.reach ?? null,
+    filaments: filamentsOf(plate),
     bedType: plate.bedType,
     settings: plate.settings,
     notes: plate.notes,

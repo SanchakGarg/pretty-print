@@ -285,3 +285,11 @@ export function sendTarget(
   const extruder = spool ? spool.extruder : options.extruder;
   return { extruder, reslice: extruder !== plate.extruder };
 }
+
+/**
+ * Colour can be painted on a plate only for a printer with several nozzles or toolheads (an H2C, a U1).
+ * One nozzle with an AMS (a P2S) prints one colour per plate: the tool is shown, but off.
+ */
+export const colourPaintAllowed = (printer: Look, live: PrinterState | null | undefined) => nozzleCount(printer, live) >= 2;
+
+export const COLOUR_PAINT_OFF = "Needs a printer with several nozzles or toolheads.";
