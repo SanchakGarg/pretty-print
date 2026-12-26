@@ -95,10 +95,16 @@ export function PartRow({
             />
           </div>
           {colour && others > 0 && (
-            <div>
-              <Button kind="ghost" size="s" icon="copy" onClick={onUseForAll} className="!px-1.5 text-link">
-                Use {material} · {colourName} for {others === 1 ? "the other part" : `the other ${others} parts`}
-              </Button>
+            <div className="-mt-1.5 flex justify-end">
+              <button
+                type="button"
+                onClick={onUseForAll}
+                disabled={locked}
+                title={`Set ${others === 1 ? "the other part" : `the other ${others} parts`} to ${material}${colourName ? ` · ${colourName}` : ""}`}
+                className="cursor-pointer text-[0.76rem] font-medium text-link underline-offset-2 hover:underline disabled:cursor-default disabled:opacity-50"
+              >
+                Copy to all
+              </button>
             </div>
           )}
         </div>
