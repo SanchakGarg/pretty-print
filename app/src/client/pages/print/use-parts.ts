@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { uploadFile } from "@client/lib/api";
 import type { Size3, Upload } from "@shared/api";
-import { colourOf } from "@shared/filaments";
+import { FILAMENTS, choosableColour, choosableFilament } from "@shared/filaments";
 import type { ModelFormat } from "@shared/geometry/types";
 
 import { formatOf } from "./words";
@@ -47,6 +47,15 @@ export function forget({ url, format }: Pick<Draft, "url" | "format">) {
 }
 
 let made = 0;
+
+/** Black PLA when a profile offers it; else the first material on offer and its first colour. */
+function startingChoice(): { material: string | null; colourName: string | null } {
+  const pla = choosableFilament("PLA");
+  const filament = pla ?? FILAMENTS[0] ?? null;
+  if (!filament) return { material: null, colourName: null };
+  const colour = filament.colours.find((c) => c.id === "black") ?? filament.colours[0] ?? null;
+  return { material: filament.id, colourName: colour?.name ?? null };
+}
 
 export function useParts() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -99,9 +108,8 @@ export function useParts() {
             upload: null,
             failed: null,
             quantity: 1,
-            // Most prints are black PLA, so every new part starts as that.
-            material: "PLA",
-            colourName: "Black",
+            // Most prints are black PLA, so every new part starts as that, when the printers have it.
+            ...startingChoice(),
             weight: null,
             size: null,
             picture: null,
@@ -128,7 +136,7 @@ export function useParts() {
           const touched = next.quantity !== undefined || next.material !== undefined || next.colourName !== undefined;
           const out = { ...d, ...next, problem: "problem" in next ? (next.problem ?? null) : touched ? null : d.problem };
           // A new material keeps the colour only if it comes in it too.
-          if (next.material !== undefined && next.material !== d.material && !colourOf(next.material, out.colourName)) out.colourName = null;
+          if (next.material !== undefined && next.material !== d.material && !choosableColour(next.material, out.colourName)) out.colourName = null;
           return out;
         }),
       ),

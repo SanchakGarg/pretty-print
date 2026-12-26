@@ -12,7 +12,7 @@ import { withCode } from "@server/ids";
 import { findJob, listJobs, toJobView, viewJobByCode, weighPart } from "@server/jobs";
 import { MODEL_PATH_RE, dataPath, removeStored } from "@server/storage";
 import type { AddPartsInput, JobQuery, JobUpdate, NewJobInput, PartRejection, PartUpdate } from "@shared/api";
-import { FILAMENT_IDS, colourOf } from "@shared/filaments";
+import { choosableColour, choosableFilament, colourOf } from "@shared/filaments";
 import { canSlice } from "@shared/roles";
 import { HOLDING_PLATE_STATUSES, JOB_FILTERS, PLATE_COUNTS_AS } from "@shared/progress";
 import { SETTABLE_JOB_STATES, WITHDRAWABLE_JOB_STATES, type JobState } from "@shared/status";
@@ -30,7 +30,7 @@ const NewPart = z.object({
     format: z.enum(["stl", "3mf"]),
   }),
   quantity: Quantity,
-  material: z.enum(FILAMENT_IDS, "Pick a material."),
+  material: z.string().refine((id) => choosableFilament(id) !== null, "Pick a material the printers have."),
   colourName: z.string().min(1, "Pick a colour."),
   size: Size.nullable().optional(),
   grams: z.number().nonnegative().nullable().optional(),
@@ -51,7 +51,7 @@ const AddParts = z.object({
 function checkParts(list: z.infer<typeof NewPart>[]) {
   const fields: Record<string, string> = {};
   const parts = list.map((part, i) => {
-    const colour = colourOf(part.material, part.colourName);
+    const colour = choosableColour(part.material, part.colourName);
     if (!colour) fields[`parts.${i}.colourName`] = "Pick a colour.";
     if (!part.upload.path.includes(part.upload.id) || !fs.existsSync(dataPath(part.upload.path))) fields[`parts.${i}.upload`] = "This file has gone missing. Add it again.";
     return { part, colour: colour! };
@@ -100,7 +100,7 @@ function refuseIfSettled(job: { code: string; state: JobState }) {
 }
 
 const PartChange = z
-  .object({ quantity: Quantity.optional(), material: z.enum(FILAMENT_IDS).optional(), colourName: z.string().min(1).optional() })
+  .object({ quantity: Quantity.optional(), material: z.string().refine((id) => choosableFilament(id) !== null, "Pick a material the printers have.").optional(), colourName: z.string().min(1).optional() })
   .refine((p) => p.quantity !== undefined || p.material !== undefined || p.colourName !== undefined, "Nothing to change.") satisfies z.ZodType<PartUpdate, unknown>;
 
 const PrintedByHand = z.object({
@@ -294,7 +294,8 @@ export const jobRoutes = new Hono()
       throw new HttpError(409, `${held} ${held === 1 ? "copy is" : "copies are"} already on plates, so it cannot be fewer than that.`, { quantity: `At least ${held}.` });
     }
     const material = change.material ?? part.material;
-    const colour = colourOf(material, change.colourName ?? part.colourName);
+    // A new material or colour must be one on offer now; a part kept as it was may be in an older one.
+    const colour = change.material !== undefined || change.colourName !== undefined ? choosableColour(material, change.colourName ?? part.colourName) : colourOf(material, part.colourName);
     if (!colour) throw new HttpError(400, `Pick a colour that ${material} comes in.`, { colourName: "Pick a colour." });
     const recolour = colour.hex !== part.colourHex;
     const reweigh = material !== part.material;

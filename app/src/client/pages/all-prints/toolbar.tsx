@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { JobSort } from "@shared/api";
 import { FILAMENTS, filamentById } from "@shared/filaments";
 import { JOB_FILTER_LABEL, JOB_FILTER_TABS, type JobFilter } from "@shared/progress";
+import { useFilaments } from "@client/lib/api";
 import { Button } from "@client/ui/button";
 import { SearchField } from "@client/ui/fields";
 import { Select, Swatch } from "@client/ui/select";
@@ -30,6 +31,7 @@ export function Toolbar({
   filtered: boolean;
   onClear: () => void;
 }) {
+  useFilaments();
   const colours = filamentById(params.material)?.colours ?? null;
   const tabs = useRef<HTMLDivElement>(null);
   // On a phone the tabs scroll sideways: keep the chosen one in sight.

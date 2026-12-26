@@ -9,7 +9,7 @@ import { PixelIcon } from "@client/ui/pixel/icons";
 import { Card } from "@client/ui/surface";
 import { useToast } from "@client/ui/toast";
 import type { JobView } from "@shared/api";
-import { colourOf } from "@shared/filaments";
+import { choosableColour, choosableFilament } from "@shared/filaments";
 import { formatGrams, placeInLine } from "@shared/format";
 
 import { StepNumber } from "./doodles";
@@ -29,9 +29,9 @@ function whyNot(drafts: Draft[], title: string): { text: string; key?: string } 
   const one = drafts.length === 1;
   const failed = drafts.find((d) => d.failed);
   if (failed) return { text: `${failed.file.name} did not upload. Try again or remove it.`, key: failed.key };
-  const noMaterial = drafts.find((d) => !d.material);
+  const noMaterial = drafts.find((d) => !choosableFilament(d.material));
   if (noMaterial) return { text: one ? "Pick a material." : `Pick a material for ${noMaterial.file.name}.`, key: noMaterial.key };
-  const noColour = drafts.find((d) => !colourOf(d.material, d.colourName));
+  const noColour = drafts.find((d) => !choosableColour(d.material, d.colourName));
   if (noColour) return { text: one ? "Pick a colour." : `Pick a colour for ${noColour.file.name}.`, key: noColour.key };
   if (!title.trim()) return { text: "Give the print a name." };
   const going = drafts.filter((d) => !d.upload).length;

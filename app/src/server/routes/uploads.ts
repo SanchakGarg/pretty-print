@@ -8,9 +8,9 @@ import { HttpError, body, notFound, sendFile, signedIn, uuidParam } from "@serve
 import { SlicerError, estimate } from "@server/slicer";
 import { MODELS_PREFIX, dataPath, saveUpload } from "@server/storage";
 import type { Upload, WeighInput, Weighed } from "@shared/api";
-import { FILAMENT_IDS, filamentById } from "@shared/filaments";
+import { filamentById, isFilamentId } from "@shared/filaments";
 
-const Weigh = z.object({ material: z.enum(FILAMENT_IDS).optional() }) satisfies z.ZodType<WeighInput, unknown>;
+const Weigh = z.object({ material: z.string().refine(isFilamentId).optional() }) satisfies z.ZodType<WeighInput, unknown>;
 
 /** An upload's stored path, whichever kind of file it is. Null if there is none. */
 function pathOf(id: string): string | null {

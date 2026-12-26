@@ -1,8 +1,8 @@
 import { useState } from "react";
 
 import type { JobView, PartUpdate, PartView } from "@shared/api";
-import { FILAMENTS, colourOf, filamentById } from "@shared/filaments";
-import { RequestError, useUpdatePart } from "@client/lib/api";
+import { choosableColour, colourOf, filamentById } from "@shared/filaments";
+import { RequestError, useFilaments, useUpdatePart } from "@client/lib/api";
 import { Button } from "@client/ui/button";
 import { sadBuddy } from "@client/ui/creature";
 import { NumberField } from "@client/ui/fields";
@@ -15,6 +15,10 @@ import { held, plural } from "./rules";
 export function PartEditor({ job, part, onDone }: { job: JobView; part: PartView; onDone: () => void }) {
   const toast = useToast();
   const update = useUpdatePart();
+  const filaments = useFilaments();
+  // What the printers offer now, and the part's own material if that is no longer on offer.
+  const materials = filaments.map((f) => ({ value: f.id, label: f.label, hint: f.hint || undefined }));
+  if (!materials.some((m) => m.value === part.material)) materials.push({ value: part.material, label: filamentById(part.material)?.label ?? part.material, hint: "No printer has it now" });
   const [quantity, setQuantity] = useState(part.quantity);
   const [material, setMaterial] = useState<string | null>(filamentById(part.material)?.id ?? null);
   const [colour, setColour] = useState<string | null>(colourOf(part.material, part.colourName)?.name ?? null);
@@ -73,11 +77,11 @@ export function PartEditor({ job, part, onDone }: { job: JobView; part: PartView
           label="Material"
           value={material}
           placeholder="Pick a material"
-          options={FILAMENTS.map((f) => ({ value: f.id, label: f.label, hint: f.hint }))}
+          options={materials}
           onChange={(m) => {
             setMaterial(m);
             // Keep the colour if the new material comes in it.
-            setColour((c) => colourOf(m, c)?.name ?? null);
+            setColour((c) => choosableColour(m, c)?.name ?? null);
           }}
         />
         <ColourSelect

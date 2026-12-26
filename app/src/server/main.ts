@@ -13,6 +13,7 @@ import { startTempHistory } from "@server/links/temp-history";
 import { startSessionPruning } from "@server/http";
 import { resumeWeighing } from "@server/jobs";
 import { resumeSlicing } from "@server/plates";
+import { syncFilamentChoices } from "@server/filament-choices";
 import { keyring } from "@server/security/keyring";
 import { protectSecrets } from "@server/security/protect";
 
@@ -47,6 +48,8 @@ if (process.env.SEED_DEMO === "1") {
     .catch((error) => console.error("[seed] could not add the demo data:", error));
 }
 
+// The materials and colours on offer, from the printers' filament profiles.
+await syncFilamentChoices().catch((error) => console.error("[filaments] could not build the list:", error));
 startTracker();
 await startFilamentSense();
 await startNozzleSense();

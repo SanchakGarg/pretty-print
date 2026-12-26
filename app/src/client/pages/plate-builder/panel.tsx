@@ -9,7 +9,7 @@ import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
 import { Select } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
-import { FILAMENT_IDS, colourOf } from "@shared/filaments";
+import { colourOf, isFilamentId } from "@shared/filaments";
 import { family } from "@shared/tray-match";
 import { NO_COLOUR_SETTINGS, colourLabel, followedSpool, hexOfColourId, profileColourFor, settingsColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
@@ -505,5 +505,5 @@ function ColourDots({ dots, value, onChange, hint }: { dots: Array<{ value: stri
 /** The material plates ask for that a profile's filament type is ("PETG-CF" is PETG), or null when none is. */
 function materialOfProfile(type: string): string | null {
   const kind = family(type);
-  return kind && FILAMENT_IDS.includes(kind) ? kind : null;
+  return isFilamentId(kind) ? kind : null;
 }

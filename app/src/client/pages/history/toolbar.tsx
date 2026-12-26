@@ -1,7 +1,7 @@
 import { COLOUR_FAMILIES, type ColourFamily } from "@shared/colour-family";
 import { FILAMENTS } from "@shared/filaments";
 import { RUN_STATUSES, type RunSource, type RunStatus } from "@shared/history";
-import { usePrinters } from "@client/lib/api";
+import { useFilaments, usePrinters } from "@client/lib/api";
 import { Button } from "@client/ui/button";
 import { DateRange } from "@client/ui/date-picker";
 import { longDay } from "@client/ui/date-logic";
@@ -39,6 +39,7 @@ export function Toolbar({
   firstStartedAt?: string | null;
 }) {
   const printers = usePrinters();
+  useFilaments();
   const today = localDay(new Date());
   const printerOptions = (printers.data ?? []).map((p) => ({ value: p.code, label: p.name }));
   if (params.printer && !printerOptions.some((o) => o.value === params.printer)) printerOptions.push({ value: params.printer, label: params.printer });

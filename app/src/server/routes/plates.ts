@@ -39,7 +39,7 @@ import { printAgain } from "@server/print-again";
 import { IDLE, sendPlate, sendWarning } from "@server/send-plate";
 import { dataPath, removeStored, savePicture } from "@server/storage";
 import type { AfterSave, ColourPaint, ControlInput, NewPlateInput, NewPlatesInput, PlateFilament, PlateRename, PlateStatusInput, PrintAgainResult, SendInput, SendResult, SliceInput } from "@shared/api";
-import { FILAMENT_IDS } from "@shared/filaments";
+import { isFilamentId } from "@shared/filaments";
 import { BED_TYPES, DEFAULT_BED_TYPE, PrintSettingsSchema } from "@shared/print-settings";
 import { PLATE_COUNTS_AS } from "@shared/progress";
 import { EDITABLE_PLATE_STATUSES, PLATE_STATUSES, SETTABLE_PLATE_STATUSES, type PlateStatus } from "@shared/status";
@@ -51,7 +51,7 @@ const Tray = z.number().int().min(0).max(255).nullable();
 
 /** One filament of a plate; the plate's slots are counted from 1. */
 const Filament = z.object({
-  material: z.enum(FILAMENT_IDS, "Pick a material."),
+  material: z.string().refine(isFilamentId, "Pick a material."),
   colourName: z.string().min(1, "Pick a colour.").max(80),
   colourHex: z.string().max(9),
   profile: z.string().min(1).max(200),
@@ -89,7 +89,7 @@ const PlateInput = z
       .string()
       .regex(/^\d(\.\d{1,2})?$/, "A nozzle size like 0.4.")
       .nullish(),
-    filament: z.enum(FILAMENT_IDS, "Pick a material."),
+    filament: z.string().refine(isFilamentId, "Pick a material."),
     colourName: z.string().min(1, "Pick a colour."),
     /** Every filament, slot 1 first (several only for a printer with several nozzles or toolheads). */
     filaments: z.array(Filament).min(1).max(MAX_FILAMENTS).optional(),

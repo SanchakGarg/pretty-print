@@ -1,7 +1,7 @@
 import { Suspense, lazy, type ReactNode } from "react";
 import { Navigate, Outlet, createBrowserRouter, useLocation } from "react-router";
 
-import { RequestError, SIGN_IN_PATH, useJobs, useLiveUpdates, useMe, useQueue, useSignOut } from "@client/lib/api";
+import { RequestError, SIGN_IN_PATH, useFilamentSync, useJobs, useLiveUpdates, useMe, useQueue, useSignOut } from "@client/lib/api";
 import { ButtonLink } from "@client/ui/button";
 import { ContextMenuProvider } from "@client/ui/context-menu";
 import { EmptyState } from "@client/ui/scene/empty-state";
@@ -11,6 +11,7 @@ import { canSlice } from "@shared/roles";
 
 function Root() {
   useLiveUpdates();
+  useFilamentSync();
   return (
     // Right-click menus on every page, sign-in and the kit included.
     <ContextMenuProvider>

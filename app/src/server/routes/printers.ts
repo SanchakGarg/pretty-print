@@ -52,7 +52,7 @@ import type {
   PrinterPatch,
   PrinterView,
 } from "@shared/api";
-import { FILAMENT_IDS } from "@shared/filaments";
+import { resyncFilamentChoices } from "@server/filament-choices";
 import { reportsFilamentOf, senseAgain } from "@server/filament-sense";
 import { cleanNozzles, misfits, reportsNozzleOf, sameSize, sizesOf } from "@shared/nozzle-sizes";
 import { BED_TYPES, DEFAULT_BED_TYPE, bedTypeOf, settingsFromPreset } from "@shared/print-settings";
@@ -847,6 +847,8 @@ export const printerRoutes = new Hono()
         .where(eq(printers.id, printer.id));
     else await db.delete(printers).where(eq(printers.id, printer.id));
     clearOptions();
+    // Its filament profiles no longer count towards what new prints can be made in.
+    await resyncFilamentChoices();
     await syncPrinterLinks();
     announce("printers", "plates");
     return c.json(used > 0 ? { archived: true } : { deleted: true });

@@ -6,7 +6,7 @@
  * them. A 401 anywhere sends the browser to /sign-in.
  */
 import { keepPreviousData, QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import type {
   Account,
@@ -50,6 +50,7 @@ import type {
   Weighed,
 } from "@shared/api";
 import type { PrinterAction, PrinterControlInput, ToolheadInput } from "@shared/printer-controls";
+import { FILAMENTS, filamentsVersion, setFilaments, watchFilaments, type Filament } from "@shared/filaments";
 import type { PlateStatus, SettablePlateStatus } from "@shared/status";
 import type { TempSample } from "@shared/printer-temps";
 
@@ -133,6 +134,7 @@ export type PlateFilter = { status?: PlateStatus; includeCancelled?: boolean; mi
 
 export const keys = {
   me: ["me"] as const,
+  filaments: ["filaments"] as const,
   accounts: ["accounts"] as const,
   signInMode: ["sign-in-mode"] as const,
   queue: ["queue"] as const,
@@ -227,6 +229,26 @@ export function useLiveUpdates() {
 /** Who is signed in. Fails with a 401 (and goes to /sign-in) when nobody is. */
 export const useMe = (options: { enabled?: boolean } = {}) =>
   useQuery({ queryKey: keys.me, queryFn: () => request<Me>("/me"), staleTime: Infinity, retry: false, enabled: options.enabled });
+
+/**
+ * The materials and colours a new print can be made in, from the printers'
+ * filament profiles. Fetched once signed in, again when the server says they
+ * changed ("filaments"), and poured into the shared live list, so
+ * filamentById and colourOf everywhere follow it. Read it with useFilaments.
+ */
+export function useFilamentSync() {
+  const me = useMe();
+  const list = useQuery({ queryKey: keys.filaments, queryFn: () => request<Filament[]>("/filaments"), staleTime: Infinity, enabled: me.isSuccess });
+  useEffect(() => {
+    if (list.data) setFilaments(list.data);
+  }, [list.data]);
+}
+
+/** The live list of filaments on offer; re-renders when it changes. */
+export function useFilaments(): readonly Filament[] {
+  useSyncExternalStore(watchFilaments, filamentsVersion);
+  return FILAMENTS;
+}
 
 /** The test accounts to pick from on the sign-in page. Needs no sign-in. */
 export const useAccounts = () => useQuery({ queryKey: keys.accounts, queryFn: () => request<Account[]>("/accounts"), staleTime: 60_000 });

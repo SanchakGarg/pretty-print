@@ -28,6 +28,7 @@ import { sameOriginOnly } from "@server/security/csrf";
 import { isHttps } from "@server/security/proxy";
 import { rateLimit, sweepEvery } from "@server/security/rate-limit";
 import { slicerHealth } from "@server/slicer";
+import { FILAMENTS } from "@shared/filaments";
 import { UploadError } from "@server/storage";
 import type { ApiError, SignInMode, Topic } from "@shared/api";
 
@@ -65,6 +66,8 @@ const api = new Hono()
   // Everything below needs someone signed in; only the sign-in routes above and /health are open.
   .use("*", signedIn)
   .route("/me", meRoutes)
+  // What a new print can be made in, from the printers' filament profiles.
+  .get("/filaments", (c) => c.json(FILAMENTS))
   .route("/roles", rolesRoutes(oidc))
   .route("/queue", queueRoutes)
   .route("/jobs", jobRoutes)

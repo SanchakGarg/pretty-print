@@ -5,6 +5,7 @@ import { z } from "zod";
 import { db } from "@server/db";
 import { printerProfiles, printerTrayPicks, printers, profileColours, type Printer } from "@server/db/schema";
 import { announce } from "@server/events";
+import { resyncFilamentChoices } from "@server/filament-choices";
 import { HttpError, body, notFound } from "@server/http";
 import { normaliseCode } from "@server/ids";
 import { clearOptions } from "@server/options-cache";
@@ -112,8 +113,10 @@ async function colourRowOf(printer: Printer, id: string) {
   return { row, profile };
 }
 
-const done = () => {
+const done = async () => {
   clearOptions();
+  // What new prints can be made in follows the filament profiles and their colours.
+  await resyncFilamentChoices();
   announce("profiles");
 };
 
@@ -178,7 +181,7 @@ export const profileRoutes = new Hono()
         .returning({ id: printerProfiles.id });
       return row!.id;
     });
-    done();
+    await done();
     return c.json(profileView(await profileOf(printer, made)), 201);
   })
 
@@ -192,7 +195,7 @@ export const profileRoutes = new Hono()
       const name = input.name ? uniqueName(input.name, taken) : copyName(source.name, taken);
       return copyProfile(tx, source, groupId, name, false);
     });
-    done();
+    await done();
     return c.json(profileView(await profileOf(printer, made)), 201);
   })
 
@@ -213,7 +216,7 @@ export const profileRoutes = new Hono()
     const [updated] = Object.keys(set).length
       ? await db.update(profileColours).set(set).where(eq(profileColours.id, row.id)).returning()
       : [row];
-    done();
+    await done();
     return c.json(colourView(updated!));
   })
 
@@ -221,7 +224,7 @@ export const profileRoutes = new Hono()
     const printer = await printerOf(c);
     const { row } = await colourRowOf(printer, c.req.param("colourRowId") ?? "");
     await db.delete(profileColours).where(eq(profileColours.id, row.id));
-    done();
+    await done();
     return c.json({ ok: true });
   })
 
@@ -232,7 +235,7 @@ export const profileRoutes = new Hono()
     const input = await body(c, AddColour);
     if (profile.colours.some((x) => x.colourId === input.colourId)) throw new HttpError(409, "This profile has that colour already.");
     const [row] = await db.insert(profileColours).values({ profileId: profile.id, colourId: input.colourId, name: nameFor(input.colourId, input.name), stops: input.stops ?? null, overrides: (input.overrides ?? {}) as Overrides }).returning();
-    done();
+    await done();
     return c.json(colourView(row!), 201);
   })
 
@@ -260,7 +263,7 @@ export const profileRoutes = new Hono()
       }
     });
     if (input.name !== undefined && input.name !== profile.name) await renameInPlates(profile.kind, profile.groupId, profile.name, input.name);
-    done();
+    await done();
     return c.json(profileView(await profileOf(printer, profile.id)));
   })
 
@@ -271,7 +274,7 @@ export const profileRoutes = new Hono()
       await tx.delete(printerProfiles).where(eq(printerProfiles.id, profile.id));
       if (profile.kind === "process" && profile.isDefault) await ensureDefault(profile.groupId, tx);
     });
-    done();
+    await done();
     return c.json({ ok: true });
   })
 
@@ -285,7 +288,7 @@ export const profileRoutes = new Hono()
     // A printer already in this group but not listed leaves it: that needs no check. Joining ones must match.
     for (const other of others) if (other[col] !== printer[col]) checkSyncable(printer, other);
     await syncGroup(printer, input.kind, others);
-    done();
+    await done();
     const fresh = await printerOf(c);
     return c.json(await printerProfilesView(fresh));
   })
@@ -306,7 +309,7 @@ export const profileRoutes = new Hono()
         .values({ printerId: printer.id, tray, profileId: profile.id, colourId })
         .onConflictDoUpdate({ target: [printerTrayPicks.printerId, printerTrayPicks.tray], set: { profileId: profile.id, colourId } });
     }
-    done();
+    await done();
     return c.json(await printerProfilesView(printer));
   });
 

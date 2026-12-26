@@ -4,10 +4,10 @@
  * always print in a palette colour; a custom colour is used for one when it
  * is the nearest within reach. Pure: shared by the server and the pages.
  */
-import { FILAMENTS, type Colour } from "./filaments";
+import { STOCK_COLOURS, type Colour } from "./filaments";
 
-/** Every palette colour, once each, in the order the filaments list them. */
-export const PALETTE: Colour[] = [...new Map(FILAMENTS.flatMap((f) => f.colours).map((c) => [c.id, c])).values()];
+/** Every palette colour, once each. */
+export const PALETTE: Colour[] = [...STOCK_COLOURS];
 
 const BY_ID = new Map(PALETTE.map((c) => [c.id, c]));
 

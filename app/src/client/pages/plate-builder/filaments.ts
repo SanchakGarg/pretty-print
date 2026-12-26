@@ -1,5 +1,5 @@
 import type { ColourPaint, PartPaint, PlateFilament, PrinterView } from "@shared/api";
-import { FILAMENT_IDS, colourOf, filamentById } from "@shared/filaments";
+import { colourOf, filamentById, isFilamentId } from "@shared/filaments";
 import { colourPaintAllowed } from "@shared/nozzles";
 import { mixupWords, nozzleMixup, plateSlotsUsed } from "@shared/plate-filaments";
 import { groupByFilament } from "@shared/progress";
@@ -79,7 +79,7 @@ export const sameMaterial = (spool: Pick<Spool, "type">, material: string) => Bo
 /** The material people ask for ("PETG") that a spool holds ("PETG-CF" is PETG), or null when it is none of them. */
 export function materialOfSpool(spool: Pick<Spool, "type">): string | null {
   const kind = family(spool.type);
-  return kind && FILAMENT_IDS.includes(kind) ? kind : null;
+  return isFilamentId(kind) ? kind : null;
 }
 
 /**

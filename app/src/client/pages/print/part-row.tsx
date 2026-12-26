@@ -3,13 +3,13 @@ import { NumberField } from "@client/ui/fields";
 import { PartThumb } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { ColourSelect, Select, Swatch } from "@client/ui/select";
-import { FILAMENTS, colourOf, filamentById } from "@shared/filaments";
+import { useFilaments } from "@client/lib/api";
+import { choosableColour, choosableFilament, colourOf } from "@shared/filaments";
 import { formatBytes, formatGrams } from "@shared/format";
 
 import type { Draft, DraftChange } from "./use-parts";
 import { plural } from "./words";
 
-const MATERIALS = FILAMENTS.map((f) => ({ value: f.id, label: f.label, hint: f.hint }));
 
 /**
  * One file in the new print. The selected one (the one shown in 3D above)
@@ -39,7 +39,10 @@ export function PartRow({
   onUseForAll: () => void;
 }) {
   const { file, upload, failed, material, colourName } = draft;
-  const colour = colourOf(material, colourName);
+  // Only what the printers' filament profiles offer, kept current.
+  const filaments = useFilaments();
+  const materials = filaments.map((f) => ({ value: f.id, label: f.label, hint: f.hint || undefined }));
+  const colour = choosableColour(material, colourName);
   const uploading = !upload && !failed;
   const body = `part-${draft.key}`;
 
@@ -85,11 +88,11 @@ export function PartRow({
         <div id={body} className="pp-rise mt-3.5 flex flex-col gap-3">
           <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-3 @[30rem]:grid-cols-[7.5rem_minmax(0,0.85fr)_minmax(0,1.15fr)]">
             <NumberField label="Copies" compact value={draft.quantity} min={1} max={50} onChange={(quantity) => onChange({ quantity })} />
-            <Select label="Material" size="s" options={MATERIALS} value={material} placeholder="Pick one" disabled={locked} onChange={(m) => onChange({ material: m })} />
+            <Select label="Material" size="s" options={materials} value={choosableFilament(material) ? material : null} placeholder="Pick one" disabled={locked} onChange={(m) => onChange({ material: m })} />
             <ColourSelect
               size="s"
               className="col-span-2 @[30rem]:col-span-1"
-              colours={filamentById(material)?.colours ?? null}
+              colours={choosableFilament(material)?.colours ?? null}
               value={colourName}
               onChange={(c) => onChange({ colourName: c })}
             />
@@ -101,7 +104,7 @@ export function PartRow({
                 onClick={onUseForAll}
                 disabled={locked}
                 title={`Set ${others === 1 ? "the other part" : `the other ${others} parts`} to ${material}${colourName ? ` · ${colourName}` : ""}`}
-                className="cursor-pointer text-[0.76rem] font-medium text-link underline-offset-2 hover:underline disabled:cursor-default disabled:opacity-50"
+                className="cursor-pointer text-[0.76rem] font-medium text-quiet underline-offset-2 hover:text-text hover:underline disabled:cursor-default disabled:opacity-50"
               >
                 Copy to all
               </button>
