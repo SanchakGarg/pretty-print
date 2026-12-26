@@ -17,7 +17,7 @@ import { FILAMENTS, setFilaments } from "@shared/filaments";
 /** Read the profiles, refill the live list, and tell the pages when it changed. */
 export async function syncFilamentChoices(): Promise<void> {
   const rows = await db
-    .selectDistinct({ id: printerProfiles.id, filamentType: printerProfiles.filamentType })
+    .selectDistinct({ id: printerProfiles.id, name: printerProfiles.name, filamentType: printerProfiles.filamentType })
     .from(printerProfiles)
     .innerJoin(printers, eq(printers.filamentGroup, printerProfiles.groupId))
     .where(and(eq(printerProfiles.kind, "filament"), eq(printerProfiles.hidden, false), isNull(printers.archivedAt)))
