@@ -188,6 +188,7 @@ function KindSection({
           ))}
         </ul>
       )}
+      {kind === "process" && list.length === 1 && <p className="m-0 text-[0.84rem] leading-snug text-quiet">Add or duplicate a process profile to pick a different default.</p>}
       <AddDialog kind={kind} code={printer.code} list={list} open={adding} onClose={() => setAdding(false)} />
       <SyncDialog kind={kind} printer={printer} group={group} open={syncing} onClose={() => setSyncing(false)} />
     </section>
@@ -213,13 +214,13 @@ function ProfileRow({ code, profile, onEdit, onConfirm }: { code: string; profil
       icon: "clone",
       onSelect: () => duplicate.mutate({ id: profile.id }, { onSuccess: (made) => toast.say(`Made ${made.name}.`), onError: (e) => toast.oops(e) }),
     },
-    !filament &&
-      !profile.isDefault &&
-      !profile.hidden && {
-        label: "Make default",
-        icon: "star",
-        onSelect: () => patch.mutate({ id: profile.id, isDefault: true }, { onSuccess: () => toast.say(`New plates start on ${profile.name}.`), onError: (e) => toast.oops(e) }),
-      },
+    // Always there for a process, greyed out with the reason, so it can be found.
+    !filament && {
+      label: "Make default",
+      icon: "star",
+      disabled: profile.isDefault ? "Already the default" : profile.hidden ? "Hidden. Show it in the slicer list first" : null,
+      onSelect: () => patch.mutate({ id: profile.id, isDefault: true }, { onSuccess: () => toast.say(`New plates start on ${profile.name}.`), onError: (e) => toast.oops(e) }),
+    },
     { kind: "separator" },
     { label: "Remove", icon: "trash", danger: true, onSelect: () => removing.profile(profile) },
   ];
@@ -252,7 +253,7 @@ function ProfileRow({ code, profile, onEdit, onConfirm }: { code: string; profil
               {profile.name}
             </button>
             {profile.isDefault && <Tag tone="flame">Default</Tag>}
-            {hasChanges(profile.overrides) && <Tag>Edited</Tag>}
+            {filament && hasChanges(profile.overrides) && <Tag>Edited</Tag>}
             {profile.hidden && <Tag>Hidden</Tag>}
           </div>
           {stripPrinter(profile.base) !== stripPrinter(profile.name) && <p className="m-0 mt-0.5 truncate text-[0.82rem] text-quiet">Based on {profile.base}</p>}

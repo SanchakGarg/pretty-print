@@ -219,9 +219,9 @@ function Editor({
           ) : q ? (
             <Groups groups={tabs.filter((t) => shown.some((f) => f.tab === t)).map((t) => ({ title: t, fields: shown.filter((f) => f.tab === t), wide: t === OTHERS }))} row={row} />
           ) : tab === OTHERS ? (
-            <div className="flex flex-col gap-2">
-              <p className="m-0 text-[0.84rem] leading-snug text-quiet">Every other setting this preset has, by the slicer's own name. Most never need changing.</p>
-              <div className="flex flex-col">{shown.map(row)}</div>
+            <div className="flex flex-col gap-3">
+              <p className="m-0 text-[0.84rem] leading-snug text-quiet">Every other setting this preset has, by topic. The slicer's own name is under each. Most never need changing.</p>
+              <Groups groups={groupsOf(shown).map((g) => ({ ...g, wide: true }))} row={row} />
             </div>
           ) : (
             <Groups groups={groupsOf(shown)} row={row} />
@@ -295,7 +295,7 @@ function FieldRow({
       value: text,
       placeholder,
     };
-    const look = `${boxClass(bad)} min-w-0 w-full px-2.5 text-[0.9rem] ${field.kind === "number" ? "tnum" : ""} ${others ? "font-mono text-[0.82rem]" : ""}`;
+    const look = `${boxClass(bad)} min-w-0 w-full px-2.5 text-[0.9rem] ${field.kind === "number" ? "tnum" : ""}`;
     return long ? (
       <textarea key={common.id} {...common} rows={3} className={`${look} resize-y py-1.5 font-mono text-[0.8rem] leading-snug`} onChange={(e) => write(e.target.value)} />
     ) : (
@@ -328,8 +328,9 @@ function FieldRow({
       className={`grid items-center gap-2.5 border-l-[3px] py-1 pl-2.5 ${others ? "grid-cols-[minmax(0,1fr)_minmax(0,15rem)_1.75rem]" : "grid-cols-[minmax(0,1fr)_minmax(0,9.5rem)_1.75rem]"} ${changed ? "border-flame" : "border-transparent"}`}
     >
       <label htmlFor={field.kind === "bool" || field.kind === "enum" ? undefined : split ? `${id}-0` : id} className="min-w-0" title={field.key}>
-        <span className={`text-[0.9rem] leading-tight ${others ? "block truncate font-mono text-[0.82rem]" : "font-medium"} ${changed ? "font-semibold text-text" : ""}`}>{field.label}</span>
+        <span className={`text-[0.9rem] font-medium leading-tight ${changed ? "font-semibold text-text" : ""}`}>{field.label}</span>
         {field.unit && <span className="ml-1 whitespace-nowrap text-[0.78rem] text-faint">{field.unit}</span>}
+        {others && <span className="block truncate font-mono text-[0.72rem] leading-tight text-faint">{field.key}</span>}
       </label>
       <div className="min-w-0">{control}</div>
       {changed ? <IconButton size="s" icon="undo" label={`Back to ${inherited === undefined ? "not set" : said(firstOf(inherited))}`} onClick={onReset} /> : <span />}
