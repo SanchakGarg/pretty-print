@@ -16,10 +16,7 @@ import { Composer } from "../print/composer";
 
 type Show = "active" | "done" | "all";
 
-const inTab = (show: Show, status: Parameters<typeof inShow>[1]) =>
-  show === "done"
-    ? status === "printed" || status === "failed"
-    : inShow(show, status);
+const inTab = (show: Show, status: Parameters<typeof inShow>[1]) => (show === "done" ? status === "printed" || status === "failed" : inShow(show, status));
 
 /**
  * The Slicer, for makers and admins: drop your own files, then lay them out on
@@ -29,15 +26,10 @@ const inTab = (show: Show, status: Parameters<typeof inShow>[1]) =>
 export default function SlicerPage() {
   const go = useNavigate();
   // Every part's copies go on the builder at once, one tab per filament.
-  const open = (job: JobView) =>
-    void go(`/plates/new?parts=${job.parts.map((p) => p.code).join(",")}`);
+  const open = (job: JobView) => void go(`/plates/new?parts=${job.parts.map((p) => p.code).join(",")}`);
 
   return (
-    <Page
-      title="Slicer"
-      lead="Lay out your own files on a plate, slice them and send them to a printer."
-      scene="plates"
-    >
+    <Page title="Slicer" lead="Lay out your own files on a plate, slice them and send them to a printer." scene="plates">
       <div className="flex flex-col gap-10">
         <Composer slicer onSent={open} />
         <MyPlates />
@@ -51,24 +43,16 @@ function MyPlates() {
   const plates = usePlates({ mine: true, includeCancelled: true });
   // Live printer news, for each card's print button (is the printer there, and free?).
   const printers = usePrinters();
-  const printerOf = useMemo(
-    () => new Map((printers.data ?? []).map((p) => [p.id, p])),
-    [printers.data],
-  );
+  const printerOf = useMemo(() => new Map((printers.data ?? []).map((p) => [p.id, p])), [printers.data]);
   const [show, setShow] = useState<Show>("active");
   const [q, setQ] = useState("");
 
   const all = plates.data ?? [];
-  const list = q.trim()
-    ? all.filter((p) =>
-        plateMatches(p, { q, material: null, colour: null, printer: null }),
-      )
-    : all;
+  const list = q.trim() ? all.filter((p) => plateMatches(p, { q, material: null, colour: null, printer: null })) : all;
   const count = (s: Show) => list.filter((p) => inTab(s, p.status)).length;
   const shown = list.filter((p) => inTab(show, p.status));
   // The server sends newest first; "on the go" sorts by how urgent, keeping that order within each.
-  if (show === "active")
-    shown.sort((a, b) => ACTIVE.indexOf(a.status) - ACTIVE.indexOf(b.status));
+  if (show === "active") shown.sort((a, b) => ACTIVE.indexOf(a.status) - ACTIVE.indexOf(b.status));
 
   return (
     <section aria-labelledby="my-plates" className="min-w-0">
@@ -78,13 +62,7 @@ function MyPlates() {
         </h2>
         {all.length > 0 && (
           <div className="flex flex-wrap items-center gap-3">
-            <SearchField
-              value={q}
-              onChange={setQ}
-              placeholder="Search by name, code or print"
-              label="Search my plates"
-              className="w-full sm:w-[18rem]"
-            />
+            <SearchField value={q} onChange={setQ} placeholder="Search by name, code or print" label="Search my plates" className="w-full sm:w-[18rem]" />
             <Tabs
               label="Show plates"
               size="s"
@@ -101,10 +79,7 @@ function MyPlates() {
       </div>
 
       {plates.isPending ? (
-        <ul
-          className="m-0 grid list-none grid-cols-1 gap-5 p-0 sm:grid-cols-2 xl:grid-cols-3"
-          aria-busy
-        >
+        <ul className="m-0 grid list-none grid-cols-1 gap-5 p-0 sm:grid-cols-2 xl:grid-cols-3" aria-busy>
           {[0, 1, 2].map((i) => (
             <li key={i}>
               <PlateCardSkeleton />
@@ -118,11 +93,7 @@ function MyPlates() {
             size="s"
             title="Your plates did not load"
             action={
-              <Button
-                size="s"
-                icon="refresh"
-                onClick={() => void plates.refetch()}
-              >
+              <Button size="s" icon="refresh" onClick={() => void plates.refetch()}>
                 Try again
               </Button>
             }
@@ -132,10 +103,7 @@ function MyPlates() {
         </Card>
       ) : shown.length === 0 ? (
         <Card className="px-4">
-          <EmptyState
-            art={all.length ? "queue-empty" : "no-prints"}
-            title={all.length ? "Nothing here" : "No plates yet"}
-          >
+          <EmptyState art={all.length ? "queue-empty" : "no-prints"} title={all.length ? "Nothing here" : "No plates yet"}>
             {!all.length
               ? "Add your files and press Build plate. Your plates show up here."
               : q.trim()
@@ -147,11 +115,7 @@ function MyPlates() {
         <ul className="m-0 grid list-none grid-cols-1 gap-5 p-0 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((plate) => (
             <li key={plate.id} className="min-w-0">
-              <PlateCard
-                plate={plate}
-                printer={printerOf.get(plate.printer.id)}
-                printersLoading={printers.isPending}
-              />
+              <PlateCard plate={plate} printer={printerOf.get(plate.printer.id)} printersLoading={printers.isPending} />
             </li>
           ))}
         </ul>
