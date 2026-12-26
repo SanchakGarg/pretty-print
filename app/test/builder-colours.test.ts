@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Printer } from "@client/pages/plate-builder/choices";
-import { MIXED, boxBlock, canPaintColour, emptyBox, groupForPlates, isEmptyBox, materialOfSpool, nearestSpool, spoolClash, packFilaments, paletteName, rebind, reopenPalette, spoolsOf, startOneFilament, startPalette, withBase, withSpool } from "@client/pages/plate-builder/filaments";
+import { MIXED, boxBlock, canPaintColour, colourOrder, emptyBox, groupForPlates, isEmptyBox, materialOfSpool, nearestSpool, orderPalette, placesToPick, renumberFeatures, renumberPaint, spoolClash, packFilaments, paletteName, rebind, reopenPalette, spoolsOf, startOneFilament, startPalette, withBase, withSpool } from "@client/pages/plate-builder/filaments";
 import type { PlateFilament } from "@shared/api";
 
 const printer = (over: Partial<Printer>): Printer =>
@@ -296,5 +296,74 @@ describe("several kinds of filament on one plate", () => {
     for (const f of filaments.filter((_, i) => Object.values(base).includes(i + 1))) if (f.extruder != null) sides.set(f.extruder, (sides.get(f.extruder) ?? new Set()).add(f.material));
     for (const kinds of sides.values()) expect(kinds.size).toBe(1);
     expect(Object.keys(base)).toEqual(["a", "b"]);
+  });
+});
+
+describe("boxes in the printer's order", () => {
+  const box = (over: Partial<PlateFilament>): PlateFilament => ({ material: "PLA", colourName: "Red", colourHex: "#e5383b", profile: "p", spoolColourId: null, tray: null, extruder: null, ...over });
+
+  it("puts tied boxes where they sit (AMS 1, AMS 2, AMS HT, outside left then right), then loose ones by material and colour", () => {
+    const list = [
+      box({ colourName: "White", colourHex: "#f7f5ee" }),
+      box({ tray: 255, colourHex: "#ffd02e" }),
+      box({ material: "PETG", colourName: "Blue", colourHex: "#3b7dd8" }),
+      box({ tray: 4 }),
+      box({ tray: 128 }),
+      box({ colourName: "Blue", colourHex: "#3b7dd8" }),
+      box({ tray: 254 }),
+      box({ tray: 1 }),
+      box({ material: "PETG", colourName: "Red" }),
+    ];
+    const { filaments, slotMap, moved } = orderPalette(list, h2c);
+    expect(moved).toBe(true);
+    expect(filaments.map((f) => f.tray ?? `${f.material} ${f.colourName}`)).toEqual([1, 4, 128, 254, 255, "PLA Blue", "PLA White", "PETG Red", "PETG Blue"]);
+    expect(slotMap.get(8)).toBe(1);
+    expect(slotMap.get(1)).toBe(7);
+    // Already in order: nothing moves.
+    expect(orderPalette(filaments, h2c).moved).toBe(false);
+  });
+
+  it("keeps empty boxes in their places, so a fresh row still reads like the AMS", () => {
+    const { filaments } = orderPalette([box({ tray: 5 }), emptyBox(), box({ tray: 0 }), emptyBox()], h2c);
+    expect(filaments.map((f) => (isEmptyBox(f) ? "-" : f.tray))).toEqual([0, "-", 5, "-"]);
+  });
+
+  it("orders a toolchanger's boxes by toolhead", () => {
+    const { filaments } = orderPalette([box({ extruder: 2, colourName: "Green" }), box({ material: "PETG", colourName: "Black", colourHex: "#2b2b2b" }), box({ extruder: 0 })], u1);
+    expect(filaments.map((f) => f.extruder ?? f.material)).toEqual([0, 2, "PETG"]);
+  });
+
+  it("sorts colours by hue, then dark to light, with black, grey and white after them", () => {
+    const names = ["#f5f5f2", "#3b7dd8", "#1d1d1f", "#e5383b", "#8e8e93", "#37b24d"];
+    expect([...names].sort((a, b) => {
+      const [x, y] = [colourOrder(a), colourOrder(b)];
+      return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+    })).toEqual(["#e5383b", "#37b24d", "#3b7dd8", "#1d1d1f", "#8e8e93", "#f5f5f2"]);
+  });
+
+  it("renumbers a part's colours, a part with none of its own and the walls' slots with the boxes", () => {
+    const to = new Map([[1, 3], [2, 1], [3, 2]]);
+    expect(renumberPaint({ enforce: [], block: [], colour: { base: 2, slots: { "1": [4], "3": [5] } } }, to).colour).toEqual({ base: 1, slots: { "3": [4], "2": [5] } });
+    expect(renumberPaint({ enforce: [], block: [] }, to).colour).toEqual({ base: 3, slots: {} });
+    expect(renumberPaint({ enforce: [], block: [] }, new Map([[1, 1], [2, 3], [3, 2]])).colour).toBeUndefined();
+    expect(renumberFeatures({ wall: 1, support: 0 }, to)).toEqual({ wall: 3, support: 0 });
+  });
+
+  it("starts a plate in the printer's order even when the printer lists its trays out of it", () => {
+    const shuffled = printer({ trays: [h2c.trays[3]!, h2c.trays[0]!, h2c.trays[2]!, h2c.trays[1]!] });
+    const { filaments, base } = startPalette(shuffled, undefined, [{ id: "a", colourName: "Blue", colourHex: "#3b7dd8" }], "PLA", "p");
+    expect(filaments.map((f) => f.tray)).toEqual([0, 1, 4, 5]);
+    expect(base).toEqual({ a: 3 });
+  });
+
+  it("lists every toolhead of a U1 for a box's popover, empty ones too, and an AMS's empty slots", () => {
+    expect(placesToPick(u1).map((s) => [s.place, s.type])).toEqual([
+      ["T1", "PLA"],
+      ["T2", null],
+      ["T3", "PLA"],
+      ["T4", null],
+    ]);
+    expect(placesToPick(h2c).map((s) => s.place)).toEqual(["AMS 1 · 1", "AMS 1 · 2", "AMS 2 · 1", "AMS 2 · 2", "AMS 2 · 3", "Ext"]);
+    expect(placesToPick(printer({ trays: [] }))).toEqual([]);
   });
 });

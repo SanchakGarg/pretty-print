@@ -3,6 +3,7 @@ import { colourOf, filamentById, isFilamentId } from "@shared/filaments";
 import { MAX_SLOTS, filamentCapacity, isToolchanger, multiFilament, nozzleCount } from "@shared/nozzles";
 import { clashWords, kindClash, plateSlotsUsed } from "@shared/plate-filaments";
 import { groupByFilament } from "@shared/progress";
+import { familyOf } from "@shared/colour-family";
 import { colourDistance, family } from "@shared/tray-match";
 
 import { bestFilament, profilesOf, type Printer } from "./choices";
@@ -34,6 +35,8 @@ export type Spool = {
   /** What the printer says it holds ("PLA", "PETG-CF"). */
   type: string | null;
   colourHex: string | null;
+  /** A multicolour spool's colours, when the printer reports more than one. */
+  colourStops: string[] | null;
   /** The filament profile it matched, when it matched one. */
   profileName: string | null;
   colourId: string | null;
@@ -58,10 +61,26 @@ export function spoolsOf(printer: Pick<Printer, "trays">, { empty = false }: { e
       place,
       type: t.type,
       colourHex: t.colourHex ?? null,
+      colourStops: t.colourStops ?? null,
       profileName: t.profileName,
       colourId: t.colourId,
     };
   });
+}
+
+/**
+ * Every place a printer holds filament, in its own order, as a box's popover shows them: what is loaded, and
+ * its empty AMS slots in their places; on a toolchanger every toolhead from T1, empty ones too. Empty while
+ * it is offline.
+ */
+export function placesToPick(printer: Pick<Printer, "code" | "look" | "engine" | "trays">, view?: PrinterView): Spool[] {
+  const spools = spoolsOf(printer, { empty: true });
+  if (!isToolchanger(lookOf(printer, view), liveOf(printer, view)) || spools.length === 0) return spools;
+  const heads = Math.max(capacityOf(printer, view), ...spools.map((s) => (s.toolhead ?? 0) + 1));
+  return Array.from(
+    { length: heads },
+    (_, i): Spool => spools.find((s) => s.toolhead === i) ?? { key: `head-${i}`, tray: null, toolhead: i, extruder: i, place: `T${i + 1}`, type: null, colourHex: null, colourStops: null, profileName: null, colourId: null },
+  );
 }
 
 /** How the app reaches a printer, from what the builder knows: its live view when there is one, else its slicer. */
@@ -231,7 +250,8 @@ export function startPalette(printer: Printer, view: PrinterView | undefined, pa
     used.add(got.slot);
     base[part.id] = got.slot;
   }
-  return { filaments, base: Object.fromEntries(parts.map((p) => [p.id, base[p.id] ?? 1])) };
+  const inOrder = orderPalette(filaments, printer, view);
+  return { filaments: inOrder.filaments, base: Object.fromEntries(parts.map((p) => [p.id, inOrder.slotMap.get(base[p.id] ?? 1) ?? 1])) };
 }
 
 /**
@@ -314,7 +334,7 @@ export function startOneFilament(printer: Printer, material: string, colourName:
 }
 
 /** How far apart two colours may be and still pass for each other (as tray-match's warning has it). */
-const NEAR = 180;
+export const NEAR = 180;
 
 /**
  * The same filaments on another printer: each moves to the loaded spool there nearest its colour, or stays
@@ -326,6 +346,73 @@ export function rebind(filaments: readonly PlateFilament[], printer: Printer): P
     const spool = nearestSpool(spools, f.material, f.colourHex);
     return spool ? { ...spoolFilament(printer, spool, f.material), colourName: f.colourName } : { ...f, tray: null, extruder: null, hotend: null, profile: bestFilament(printer, f.material, colourOf(f.material, f.colourName)?.id ?? null) || f.profile };
   });
+}
+
+/**
+ * Where a colour sorts in a row of boxes: colours by hue (red first), then dark to light; black, greys and
+ * white after every colour, dark to light.
+ */
+export function colourOrder(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{6})/i.exec(hex);
+  if (!m) return [2, 0, 0];
+  const n = parseInt(m[1]!, 16);
+  const [r, g, b] = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+  const [max, min] = [Math.max(r, g, b), Math.min(r, g, b)];
+  const l = (max + min) / 2;
+  const fam = familyOf(hex);
+  if (fam === "black" || fam === "grey" || fam === "white") return [1, l, 0];
+  const d = max - min;
+  let h = max === r ? 60 * (((g - b) / d) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+  if (h < 0) h += 360;
+  // Reds either side of 0° sort together, first.
+  return [0, h >= 345 ? h - 360 : h, l];
+}
+
+/**
+ * The boxes in the printer's order: the ones tied to a place where it sits (AMS 1 slots 1–4, AMS 2…, the AMS
+ * HT units, then the outside spools, left before right; or T1–T4 on a toolchanger), then the ones tied to none,
+ * by material (in the order they first come) and then colour. An empty box keeps its place, so a fresh
+ * plate's row still reads like the AMS. `slotMap` takes each old slot (from 1) to its new one.
+ */
+export function orderPalette(filaments: readonly PlateFilament[], printer: Pick<Printer, "code" | "look" | "engine">, view?: PrinterView): { filaments: PlateFilament[]; slotMap: Map<number, number>; moved: boolean } {
+  const toolchanger = isToolchanger(lookOf(printer, view), liveOf(printer, view));
+  const placeOf = (f: PlateFilament) => f.tray ?? (toolchanger ? f.extruder : null) ?? null;
+  const full = filaments.map((f, i) => ({ f, i })).filter(({ f }) => !isEmptyBox(f));
+  const kindOf = (f: PlateFilament) => family(f.material) ?? f.material;
+  const kinds = [...new Set(full.filter(({ f }) => placeOf(f) === null).map(({ f }) => kindOf(f)))];
+  const keyOf = (f: PlateFilament): number[] => {
+    const place = placeOf(f);
+    return place !== null ? [0, place] : [1, kinds.indexOf(kindOf(f)), ...colourOrder(f.colourHex)];
+  };
+  const keys = new Map(full.map(({ f, i }) => [i, keyOf(f)]));
+  const sorted = [...full].sort((a, b) => {
+    const [x, y] = [keys.get(a.i)!, keys.get(b.i)!];
+    for (let k = 0; k < Math.max(x.length, y.length); k++) if ((x[k] ?? 0) !== (y[k] ?? 0)) return (x[k] ?? 0) - (y[k] ?? 0);
+    return a.i - b.i;
+  });
+  const out = [...filaments];
+  const slotMap = new Map<number, number>();
+  let next = 0;
+  filaments.forEach((f, i) => {
+    if (isEmptyBox(f)) return void slotMap.set(i + 1, i + 1);
+    const from = sorted[next++]!;
+    out[i] = from.f;
+    slotMap.set(from.i + 1, i + 1);
+  });
+  const moved = [...slotMap].some(([a, b]) => a !== b);
+  return { filaments: moved ? out : [...filaments], slotMap, moved };
+}
+
+/** A part's paint with its colour slots renumbered through `to` (old slot to new, every slot in it). No colour of its own is slot 1's. */
+export function renumberPaint(paint: PartPaint, to: ReadonlyMap<number, number>): PartPaint {
+  if (!paint.colour && (to.get(1) ?? 1) === 1) return paint;
+  return { ...paint, colour: renumber(paint.colour ?? { base: 1, slots: {} }, to) };
+}
+
+/** Which slot prints walls, supports and the like, renumbered through `to`; 0 (each object's own) stays. */
+export function renumberFeatures<T extends Partial<Record<string, number>>>(features: T | undefined, to: ReadonlyMap<number, number>): T | undefined {
+  if (!features) return features;
+  return Object.fromEntries(Object.entries(features).map(([k, n]) => [k, n ? (to.get(n) ?? n) : n])) as T;
 }
 
 /** A part's colour paint with every slot renumbered through `to`; slots it does not know are dropped. */

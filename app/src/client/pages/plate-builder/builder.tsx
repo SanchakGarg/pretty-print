@@ -47,6 +47,7 @@ import { useToast } from "@client/ui/toast";
 import { slicerName, type AfterSave, type ArrangeInput, type ColourPaint, type NewPlateInput, type PartView, type PlateDetail, type PlateFilament, type PrintOptions, type SendInput } from "@shared/api";
 import { colourOf, filamentById, type Colour } from "@shared/filaments";
 import { COLOUR_PAINT_OFF, MAX_SLOTS, nozzleLabel } from "@shared/nozzles";
+import { colourDistance, family } from "@shared/tray-match";
 import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
 import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
@@ -73,10 +74,15 @@ import {
   looseExtruder,
   looseFilament,
   materialOfSpool,
+  NEAR,
   nearestSpool,
+  orderPalette,
   packFilaments,
   paletteName,
+  placesToPick,
   rebind,
+  renumberFeatures,
+  renumberPaint,
   reopenPalette,
   singleNozzleOf,
   spoolClash,
@@ -92,7 +98,7 @@ import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
 import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, fromMatrix, mapPaint, misfits, moveTo, offBed, partsOn, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, splitLayout, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
 import { ObjectList, rowGhosts, type ObjectRow } from "./objects";
-import { Panel } from "./panel";
+import { Panel, type BoxSpool } from "./panel";
 import { Picker, type Offer, type Pick } from "./picker";
 import { stepFor } from "./save-plan";
 import { PlateNews, SlicedPane, newsOf } from "./sliced-pane";
@@ -255,13 +261,16 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const paintsColour = (key: string) => canPaintColour(printerOf(key), viewFor(printerOf(key).code));
   // Where each plate starts: an edited one keeps its own boxes, then the printer's other loaded places; a new one
   // gets a box per filament the printer holds, each part on the one nearest its colour.
-  const [opening] = useState(() =>
+  const [opening] = useState<Record<string, { filaments: PlateFilament[]; base: Record<string, number>; slotMap?: Map<number, number> }>>(() =>
     Object.fromEntries(
       tabs.map((t) => {
         if (t.filaments?.length) {
           const printer = printerOf(t.key);
           const view = viewFor(printer.code);
-          return [t.key, { filaments: canPaintColour(printer, view) ? reopenPalette(t.filaments, printer, view) : t.filaments, base: {} as Record<string, number> }];
+          if (!canPaintColour(printer, view)) return [t.key, { filaments: t.filaments, base: {} as Record<string, number> }];
+          // In the printer's order: its parts' colours, walls' and supports' slots and box 1's profile follow (see below).
+          const { filaments, slotMap, moved } = orderPalette(reopenPalette(t.filaments, printer, view), printer, view);
+          return [t.key, { filaments, base: {} as Record<string, number>, slotMap: moved ? slotMap : undefined }];
         }
         const printer = printerOf(t.key);
         const profile = choices[t.key]?.filamentPreset ?? "";
@@ -294,12 +303,13 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /* ----- what is on each plate ----- */
 
-  const { layouts, change, replace, replaceAll, put, undo: undoStep, redo: redoStep, canUndo, canRedo, depth, peekUndo, peekRedo } = useHistory(() =>
+  const { layouts, change, replace, replaceAll, remap, put, undo: undoStep, redo: redoStep, canUndo, canRedo, depth, peekUndo, peekRedo } = useHistory(() =>
     Object.fromEntries(
       tabs.map((t) => {
         // Each part of a new plate starts on the slot of the spool nearest its colour.
         const base = opening[t.key]?.base ?? {};
-        return [t.key, startLayout(t.parts.map((p) => (base[p.id] && !p.paint ? { ...p, paint: { ...EMPTY_PAINT, colour: { base: base[p.id]!, slots: {} } } } : p)))];
+        const moved = opening[t.key]?.slotMap;
+        return [t.key, startLayout(t.parts.map((p) => (base[p.id] && !p.paint ? { ...p, paint: { ...EMPTY_PAINT, colour: { base: base[p.id]!, slots: {} } } } : moved ? { ...p, paint: renumberPaint(p.paint ?? EMPTY_PAINT, moved) } : p)))];
       }),
     ),
   );
@@ -471,17 +481,44 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     return boxBlock(list, usedOf(tab), slot, singleHere, whereOn(printer));
   };
   /**
-   * Writes one box. Box 1 is the plate's own filament: its profile and colour settings are the plate's, and
-   * on a plate of one filament (or when box 1 is in use) the tab takes its material and colour.
+   * Sets a tab's boxes, in the printer's order (see orderPalette). When that moves boxes, the objects' colours
+   * in every step of the plate's history (so undo stays in step), the walls' and supports' slots and the brush
+   * move with them. Box 1 is the plate's own filament: its profile and colour settings are the plate's, so they
+   * go with that box when it moves, and the box now first gives the plate its own; on a plate of one filament
+   * (or when box 1 is in use) the tab takes its material and colour too. `first`: box 1 was just written, with
+   * its own profile. Returns where each old slot went.
    */
+  const commitBoxes = (key: string, list: PlateFilament[], { first = false, on = printerOf(key), choice = choices[key]! }: { first?: boolean; on?: Printer; choice?: Choices } = {}) => {
+    const { filaments: ordered, slotMap, moved } = orderPalette(list, on, viewFor(on.code));
+    const out = [...ordered];
+    const firstMoved = moved && (slotMap.get(1) ?? 1) !== 1;
+    if (firstMoved && !first && list[0] && !isEmptyBox(list[0])) {
+      const at = slotMap.get(1)! - 1;
+      out[at] = { ...out[at]!, profile: choice.filamentPreset || out[at]!.profile, spoolColourId: choice.spoolColourId ?? null };
+    }
+    setFilamentsOf(key, out);
+    if (moved) {
+      remap(key, (l) => mapPaint(l, (p) => renumberPaint(p, slotMap)));
+      if (key === tab) setBrush((b) => slotMap.get(b) ?? b);
+    }
+    const head = out[0];
+    const newHead = (first || firstMoved) && head && !isEmptyBox(head) ? head : null;
+    if (!moved && !newHead) return slotMap;
+    setChoices((all) => {
+      const c = all[key]!;
+      const features = moved ? renumberFeatures(c.settings.featureFilaments, slotMap) : undefined;
+      return { ...all, [key]: { ...c, ...(features ? { settings: { ...c.settings, featureFilaments: features } } : {}), ...(newHead ? { filamentPreset: newHead.profile, spoolColourId: newHead.spoolColourId ?? null } : {}) } };
+    });
+    const t = tabs.find((x) => x.key === key);
+    const headWas = [...slotMap].find(([, now]) => now === 1)?.[0] ?? 1;
+    if (newHead && t && (!t.merged || usedOf(key).includes(headWas))) setTabs((all) => all.map((x) => (x.key === key ? { ...x, material: newHead.material, colourName: newHead.colourName, colourHex: newHead.colourHex } : x)));
+    return slotMap;
+  };
+  /** Writes one box (see commitBoxes). */
   const putBox = (slot: number, box: PlateFilament) => {
     const list = [...(filaments[tab] ?? [])];
     list[slot - 1] = box;
-    setFilamentsOf(tab, list);
-    if (slot !== 1 || isEmptyBox(box)) return;
-    const c = choices[tab]!;
-    setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: box.profile, spoolColourId: box.spoolColourId ?? null } }));
-    if (!here.merged || usedOf(tab).includes(1)) setTabs((all) => all.map((x) => (x.key === tab ? { ...x, material: box.material, colourName: box.colourName, colourHex: box.colourHex } : x)));
+    commitBoxes(tab, list, { first: slot === 1 });
   };
   /**
    * A profile picked under a box. Its own material's: the box keeps its colour (and that colour's settings, if
@@ -502,12 +539,46 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     if (why) return toast.note(why);
     putBox(slot, { ...boxAs(slot, material), profile });
   };
-  /** A colour picked for a box: it prints in it, with its settings. A box on a spool of another colour lets go of that spool (Send finds the nearest). */
+  /** The AMS spool a box prints from, when it is tied to one (a toolhead's box always prints from its toolhead). */
+  const traySpoolOf = (box: PlateFilament) => (box.tray === null ? undefined : spoolsHere(tab).find((sp) => fromSpool(box, sp)));
+  /**
+   * A colour picked for a box: it prints in it, with its settings. A box on an AMS spool keeps it while the
+   * colour passes for the spool's; else it lets go of it (Send finds the nearest).
+   */
   const setBoxColour = (slot: number, colour: Colour) => {
     const box = (filaments[tab] ?? [])[slot - 1];
     if (!box || isEmptyBox(box)) return;
-    const same = box.colourHex.toLowerCase() === colour.hex.toLowerCase();
-    putBox(slot, { ...box, colourName: colour.name, colourHex: colour.hex, spoolColourId: colour.id, tray: same ? box.tray : null });
+    const spool = traySpoolOf(box);
+    const keep = box.tray !== null && (!spool?.colourHex || colourDistance(spool.colourHex, colour.hex) <= NEAR);
+    putBox(slot, { ...box, colourName: colour.name, colourHex: colour.hex, spoolColourId: colour.id, tray: keep ? box.tray : null });
+  };
+  /** Why a box can't print from this loaded spool, or null when it can (see Boxes.spools). */
+  const spoolWhy = (slot: number, spool: Spool): string | null => {
+    const list = [...(filaments[tab] ?? [])];
+    const box = list[slot - 1];
+    if (!box || !spool.type) return null;
+    const material = materialOfSpool(spool);
+    if (!material) return `${spool.place} holds ${spool.type}, which plates can't print with.`;
+    if (locked && !isEmptyBox(box) && family(material) !== family(box.material)) return `This box stays ${box.material} now the plate is with its printer.`;
+    list[slot - 1] = spoolFilament(loadedHere(), spool, material);
+    return boxBlock(list, usedOf(tab), slot, singleHere, whereOn(printer));
+  };
+  /** Every place on the printer, for box `slot`'s popover: what it holds, whether the box may print from it, and which other boxes do. */
+  const spoolsForBox = (slot: number): BoxSpool[] => {
+    const list = filaments[tab] ?? [];
+    return placesToPick(loadedHere(), printerView).map((spool) => ({
+      spool,
+      on: Boolean(list[slot - 1] && !isEmptyBox(list[slot - 1]!) && fromSpool(list[slot - 1]!, spool)),
+      also: spool.type ? list.flatMap((f, i) => (i !== slot - 1 && !isEmptyBox(f) && fromSpool(f, spool) ? [i + 1] : [])) : [],
+      why: spoolWhy(slot, spool),
+    }));
+  };
+  /** A loaded spool picked for a box: the box prints from it, in its material, colour and matched profile. */
+  const setBoxSpool = (slot: number, key: string) => {
+    const spool = placesToPick(loadedHere(), printerView).find((sp) => sp.key === key);
+    const material = spool && materialOfSpool(spool);
+    if (!spool || !material || spoolWhy(slot, spool)) return;
+    putBox(slot, spoolFilament(loadedHere(), spool, material));
   };
   /** One more box, empty, at the end. */
   const addBox = () => setFilamentsOf(tab, [...(filaments[tab] ?? []), emptyBox()]);
@@ -818,7 +889,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       const loaded = freshOptions?.find((p) => p.code === to.code) ?? to;
       const kept = rebind(filaments[tab] ?? [], loaded);
       while (kept.length > 1 && isEmptyBox(kept.at(-1)!)) kept.pop();
-      setFilamentsOf(tab, reopenPalette(kept, loaded, viewFor(to.code)));
+      commitBoxes(tab, reopenPalette(kept, loaded, viewFor(to.code)), { on: to, choice: next });
     } else toOneColour(tab, to, next);
   };
 
@@ -881,6 +952,25 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     setTool(null);
     if (!quiet) toast.note(`The ${to.name} prints one colour per plate, so this is ${groups.length} plates now, one per colour, each on its own tab.${painted ? " The colours painted on it were dropped." : ""}`);
   };
+  // A reopened plate's boxes were put in the printer's order: its walls' and supports' slots follow, and the box
+  // now first gives the plate its own profile. Not a change to the plate, so it counts as the plate's own choices.
+  useEffect(() => {
+    const next = { ...choices };
+    let changed = false;
+    for (const t of start.tabs) {
+      const map = opening[t.key]?.slotMap;
+      const c = choices[t.key];
+      if (!map || !c) continue;
+      const head = opening[t.key]!.filaments[0];
+      const features = renumberFeatures(c.settings.featureFilaments, map);
+      next[t.key] = { ...c, ...(features ? { settings: { ...c.settings, featureFilaments: features } } : {}), ...(map.get(1) !== 1 && head && !isEmptyBox(head) ? { filamentPreset: head.profile, spoolColourId: head.spoolColourId ?? null } : {}) };
+      changed = true;
+    }
+    if (!changed) return;
+    firstChoices.current = { ...firstChoices.current, ...next };
+    setChoices(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the builder opens
+  }, []);
   // Parts of every colour were put on one plate for a printer with several nozzles, but this plate starts on
   // one with a single nozzle after all (another fitted better): one plate per colour, as ever.
   useEffect(() => {
@@ -926,7 +1016,11 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         used.add(got.slot);
         paintFor.set(p.part.id, { ...EMPTY_PAINT, colour: { base: got.slot, slots: {} } });
       }
-      if (list !== filaments[tab]) setFilamentsOf(tab, list);
+      if (list !== filaments[tab]) {
+        // A new box takes its place in the printer's order, and the new parts' colours with it.
+        const moved = commitBoxes(tab, list);
+        for (const [id, paint] of paintFor) paintFor.set(id, renumberPaint(paint, moved) as typeof paint);
+      }
     }
     change(tab, (l) => settle(picks.reduce((acc, p) => addCopies(acc, p.part.id, p.numbers, paintFor.get(p.part.id)), l), models, bed));
   };
@@ -1787,6 +1881,10 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
                 canSwitch: view === "edit" && !locked,
                 onProfile: setBoxProfile,
                 onColour: setBoxColour,
+                spools: spoolsForBox,
+                places: placesToPick(loadedHere(), printerView).length,
+                onSpool: setBoxSpool,
+                reports: printer.reportsFilament,
                 // More boxes on a printer that holds several filaments, up to 10.
                 onAdd: colourHere && capacityOf(printer, printerView) > 1 && (filaments[tab]?.length ?? 0) < MAX_SLOTS ? addBox : undefined,
               }}

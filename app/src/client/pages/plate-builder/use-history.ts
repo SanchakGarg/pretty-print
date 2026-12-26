@@ -52,6 +52,15 @@ export function useHistory(start: () => Record<string, Layout>) {
     });
   }, []);
 
+  /** The same change to every step of a tab's history, past and future too (its boxes renumbered), so undo stays in step. */
+  const remap = useCallback((tab: string, step: Step) => {
+    set((all) => {
+      const line = all[tab];
+      if (!line) return all;
+      return { ...all, [tab]: { now: step(line.now), past: line.past.map(step), future: line.future.map(step) } };
+    });
+  }, []);
+
   const undo = useCallback((tab: string) => {
     last.current.key = "";
     set((all) => {
@@ -85,5 +94,5 @@ export function useHistory(start: () => Record<string, Layout>) {
   /** The layout redo would go forward to, or null. */
   const peekRedo = (tab: string): Layout | null => lines[tab]?.future[0] ?? null;
 
-  return { layouts, change, replace, replaceAll, put, undo, redo, canUndo, canRedo, depth, peekUndo, peekRedo };
+  return { layouts, change, replace, replaceAll, remap, put, undo, redo, canUndo, canRedo, depth, peekUndo, peekRedo };
 }

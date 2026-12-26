@@ -5,20 +5,21 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useHomes } from "@client/lib/home";
 import { Switch } from "@client/ui/checkbox";
 import { NumberField, TextArea } from "@client/ui/fields";
-import { FilamentSlots, Slot, SlotHeading } from "@client/ui/filament-slots";
+import { FilamentSlots, Reasons, Slot, SlotHeading } from "@client/ui/filament-slots";
+import { Spool3D } from "@client/ui/spool";
 import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
 import { Select, Swatch, type Option } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
 import { colourOf, filamentById, isFilamentId, type Colour } from "@shared/filaments";
-import { family } from "@shared/tray-match";
+import { colourDistance, family } from "@shared/tray-match";
 import { colourLabel, hexOfColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
 import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, IRONING_MODES, SEAM_AND_COLOUR_DEFAULTS, SUPPORT_STYLES, type PrintSettings } from "@shared/print-settings";
 
 import { NozzleHeads, headsOf } from "../plate/nozzle-heads";
 import { ColourSettings, SeamSettings } from "./colour-settings";
-import { isEmptyBox } from "./filaments";
+import { NEAR, isEmptyBox, materialOfSpool, paletteName, type Spool } from "./filaments";
 import type { TowerBox } from "./prime-tower";
 import { pickable } from "./pickable";
 import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, parseProcess, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices, type Printer } from "./choices";
@@ -62,8 +63,27 @@ export type Boxes = {
   canSwitch: boolean;
   onProfile: (slot: number, profile: string) => void;
   onColour: (slot: number, colour: Colour) => void;
+  /** Every place on the printer, for a box's popover (empty while it is offline). */
+  spools: (slot: number) => BoxSpool[];
+  /** How many places that is. */
+  places: number;
+  /** A loaded spool picked for a box: it prints from it. */
+  onSpool: (slot: number, key: string) => void;
+  /** The printer says what is loaded, when online. */
+  reports: boolean;
   /** Adds an empty box; missing when no more fit (10, or a printer that holds one filament). */
   onAdd?: () => void;
+};
+
+/** One place on the printer, as a box's popover lists it. */
+export type BoxSpool = {
+  spool: Spool;
+  /** The box prints from it. */
+  on: boolean;
+  /** Other boxes printing from it (slots from 1). */
+  also: number[];
+  /** Why the box can't print from it, or null when it can. */
+  why: string | null;
 };
 
 type Props = {
@@ -506,7 +526,7 @@ function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; box
           const place = boxes.placeOf(slot);
           const known = printer.filaments.some((p) => p.name === profile);
           const title = empty
-            ? `${slot}: empty. Pick a profile under it.`
+            ? `${slot}: empty. Pick a profile under it${boxes.places ? ", or click for a loaded spool" : ""}.`
             : `${slot}: ${f.material} · ${f.colourName}${place ? `, from ${place}` : ", tied to no spool"}. Click for its colours.`;
           return (
             <Slot
@@ -517,7 +537,21 @@ function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; box
               title={title}
               wrong={!empty && !known}
               popoverLabel={`Colours for ${slot}`}
-              popover={empty ? undefined : (close) => <BoxColours printer={printer} box={f} profile={profile} onPick={(c) => (boxes.onColour(slot, c), close())} />}
+              popover={
+                empty && !boxes.places
+                  ? undefined
+                  : (close) => (
+                      <BoxColours
+                        printer={printer}
+                        box={f}
+                        profile={profile}
+                        spools={boxes.spools(slot)}
+                        reports={boxes.reports}
+                        onSpool={(key) => (boxes.onSpool(slot, key), close())}
+                        onPick={(c) => (boxes.onColour(slot, c), close())}
+                      />
+                    )
+              }
               control={
                 <Select
                   size="xs"
@@ -583,39 +617,121 @@ function coloursOf(printer: Printer, material: string, profile: string): Colour[
   return ids.map((id) => palette.find((c) => c.id === id) ?? { id, name: colourLabel(id), hex: hexOfColourId(id) ?? "#9a9a9a" });
 }
 
-/** What opens from a box: its profile's colours, the box's own marked. A click makes the box that colour. */
-function BoxColours({ printer, box, profile, onPick }: { printer: Printer; box: PlateFilament; profile: string; onPick: (colour: Colour) => void }) {
-  const colours = coloursOf(printer, box.material, profile);
+/** "AMS 1 · 3" → AMS 1, 3; "AMS HT 2" → AMS HT, 2; "Ext L" → External, L; "T2" → (none), T2: a place's row and its cell there. */
+function rowAndCell(place: string): { row: string; cell: string } {
+  const ams = /^AMS (\d+) · (\d+)$/.exec(place);
+  if (ams) return { row: `AMS ${ams[1]}`, cell: ams[2]! };
+  const ht = /^AMS HT (\d+)$/.exec(place);
+  if (ht) return { row: "AMS HT", cell: ht[1]! };
+  if (/^Ext/.test(place)) return { row: "External", cell: place.replace(/^Ext\s*/, "") || "1" };
+  return { row: "", cell: place };
+}
+
+/**
+ * The printer's places, laid out as it holds them: each AMS a row of its four slots, then the AMS HT units and
+ * the outside spools; or its toolheads. Empty ones greyed; ones the box can't print from greyed, with the
+ * reasons under them; one another box prints from says so. A click ties the box to that spool.
+ */
+function LoadedSpools({ spools, toolchanger, onPick }: { spools: BoxSpool[]; toolchanger: boolean; onPick: (key: string) => void }) {
+  const rows = [...new Set(spools.map((s) => rowAndCell(s.spool.place).row))];
+  const reasons = [...new Set(spools.flatMap((s) => (s.why ? [s.why] : [])))];
+  return (
+    <>
+      <SlotHeading>{toolchanger ? "On the toolheads" : spools.some((s) => /^AMS/.test(s.spool.place)) ? "In the AMS" : "Loaded"}</SlotHeading>
+      <div role="radiogroup" aria-label="Loaded spools" className="flex flex-col gap-1.5">
+        {rows.map((row) => (
+          <div key={row} className="flex flex-col gap-0.5">
+            {row && <span className="px-1 text-[0.72rem] text-faint">{row}</span>}
+            <div className="grid grid-cols-4 gap-1">
+              {spools
+                .filter((s) => rowAndCell(s.spool.place).row === row)
+                .map(({ spool, on, also, why }) => {
+                  const empty = !spool.type;
+                  const off = empty || Boolean(why);
+                  const material = materialOfSpool(spool);
+                  const colour = empty ? "Empty" : `${spool.type} · ${paletteName(material ?? "", spool.colourHex)}`;
+                  const alsoWords = also.length ? `Also box ${also.join(", ")}` : "";
+                  const said = [`${spool.place}: ${colour}`, alsoWords, why].filter(Boolean).join(". ");
+                  return (
+                    <button
+                      key={spool.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      aria-disabled={off || undefined}
+                      aria-label={said}
+                      title={said}
+                      onClick={() => !off && !on && onPick(spool.key)}
+                      className={`flex min-w-0 flex-col items-center gap-0.5 rounded-[7px_3px_6px_4px/4px_6px_3px_7px] px-0.5 pb-1 pt-1.5 outline-none transition-colors focus-visible:outline-3 focus-visible:outline-link ${
+                        on ? "bg-link-wash text-link" : off ? "cursor-not-allowed" : "cursor-pointer hover:bg-text/[0.06]"
+                      }`}
+                    >
+                      <Spool3D colour={empty ? null : spool.colourHex} colours={spool.colourStops} empty={empty} size={26} className={off ? "opacity-45 grayscale" : ""} />
+                      <span className={`tnum max-w-full truncate text-[0.72rem] font-semibold leading-none ${off && !on ? "text-faint" : ""}`}>{rowAndCell(spool.place).cell}</span>
+                      <span className={`max-w-full truncate text-[0.64rem] leading-none ${on ? "" : alsoWords ? "text-text" : "text-faint"}`}>{empty ? "Empty" : alsoWords || spool.type}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        ))}
+      </div>
+      <Reasons reasons={reasons} />
+    </>
+  );
+}
+
+/**
+ * What opens from a box: the spools on the printer, then its profile's colours, the box's own marked. A spool
+ * ties the box to it; a colour makes the box that colour (an empty box has only the spools).
+ */
+function BoxColours({ printer, box, profile, spools, reports, onSpool, onPick }: { printer: Printer; box: PlateFilament; profile: string; spools: BoxSpool[]; reports: boolean; onSpool: (key: string) => void; onPick: (colour: Colour) => void }) {
+  const empty = isEmptyBox(box);
+  const colours = empty ? [] : coloursOf(printer, box.material, profile);
   const own = printer.filaments.find((p) => p.name === profile)?.colours?.length;
   const isOn = (c: Colour) => (box.spoolColourId ? box.spoolColourId === c.id : c.name === box.colourName || c.hex.toLowerCase() === box.colourHex.toLowerCase());
   const on = colours.find(isOn);
+  const toolchanger = spools.some((s) => s.spool.toolhead !== null);
+  // The AMS spool the box prints from: a colour far from it lets go of it.
+  const tied = box.tray !== null ? spools.find((s) => s.on && s.spool.colourHex) : undefined;
+  const far = tied ? colours.some((c) => colourDistance(c.hex, tied.spool.colourHex!) > NEAR) : false;
   return (
     <>
-      <SlotHeading>{own ? `${profileLabel(profile)} colours` : `${box.material} colours`}</SlotHeading>
-      {colours.length ? (
-        <div role="radiogroup" aria-label="Colour" className="grid grid-cols-2 gap-1">
-          {colours.map((c) => {
-            const checked = c === on;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="radio"
-                aria-checked={checked}
-                onClick={() => onPick(c)}
-                className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-[7px_3px_6px_4px/4px_6px_3px_7px] px-2 py-1.5 text-left text-[0.84rem] outline-none transition-colors focus-visible:outline-3 focus-visible:outline-link ${checked ? "bg-link-wash font-semibold text-link" : "hover:bg-text/[0.06]"}`}
-              >
-                <Swatch hex={c.stops?.length ? c.stops : c.hex} size={16} />
-                <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                {checked && <PixelIcon name="check" size={11} className="flex-none" />}
-              </button>
-            );
-          })}
-        </div>
+      {spools.length > 0 ? (
+        <LoadedSpools spools={spools} toolchanger={toolchanger} onPick={onSpool} />
       ) : (
-        <p className="m-0 text-[0.8rem] text-quiet">No colours for {box.material} yet.</p>
+        reports && <p className="m-0 text-[0.76rem] leading-snug text-faint">The {printer.name} isn't saying what's loaded right now.</p>
       )}
-      {!own && profile && <p className="m-0 text-[0.76rem] leading-snug text-faint">{profileLabel(profile)} has no colours of its own.</p>}
+      {!empty && (
+        <>
+          <SlotHeading>{own ? `${profileLabel(profile)} colours` : `${box.material} colours`}</SlotHeading>
+          {colours.length ? (
+            <div role="radiogroup" aria-label="Colour" className="grid grid-cols-2 gap-1">
+              {colours.map((c) => {
+                const checked = c === on;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={checked}
+                    onClick={() => onPick(c)}
+                    className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-[7px_3px_6px_4px/4px_6px_3px_7px] px-2 py-1.5 text-left text-[0.84rem] outline-none transition-colors focus-visible:outline-3 focus-visible:outline-link ${checked ? "bg-link-wash font-semibold text-link" : "hover:bg-text/[0.06]"}`}
+                  >
+                    <Swatch hex={c.stops?.length ? c.stops : c.hex} size={16} />
+                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                    {checked && <PixelIcon name="check" size={11} className="flex-none" />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="m-0 text-[0.8rem] text-quiet">No colours for {box.material} yet.</p>
+          )}
+          {!own && profile && <p className="m-0 text-[0.76rem] leading-snug text-faint">{profileLabel(profile)} has no colours of its own.</p>}
+          {far && <p className="m-0 text-[0.76rem] leading-snug text-faint">A colour far from {tied!.spool.place}'s unties this box from it; Send then picks the nearest spool.</p>}
+        </>
+      )}
     </>
   );
 }
