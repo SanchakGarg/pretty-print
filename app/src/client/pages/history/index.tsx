@@ -5,7 +5,7 @@ import type { RunView } from "@shared/history";
 import { dayIn } from "@shared/history-stats";
 import { useHistory } from "@client/lib/history";
 import { Button } from "@client/ui/button";
-import { DataTable } from "@client/ui/data-table";
+import { DataTable, Pager } from "@client/ui/data-table";
 import { EmptyState } from "@client/ui/scene";
 import { Page } from "@client/ui/shell";
 import { Card } from "@client/ui/surface";
@@ -162,21 +162,7 @@ export default function History() {
             active={params.run}
             onRowClick={openRun}
           />
-          {history.data && rows.length > 0 && (
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <p className="tnum text-[0.86rem] text-quiet">{rangeLine(history.data.page, pageSize, history.data.total)}</p>
-              {pages > 1 && (
-                <div className="flex gap-2">
-                  <Button size="s" icon="left" onClick={() => goPage(params.page - 1)} disabled={params.page <= 1}>
-                    Back
-                  </Button>
-                  <Button size="s" trail="right" onClick={() => goPage(params.page + 1)} disabled={params.page >= pages}>
-                    Next
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+          {history.data && rows.length > 0 && <Pager page={params.page} pages={pages} total={history.data.total} summary={rangeLine(history.data.page, pageSize, history.data.total)} onPage={goPage} />}
         </div>
       )}
 

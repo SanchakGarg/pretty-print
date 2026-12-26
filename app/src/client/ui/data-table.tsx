@@ -1,9 +1,10 @@
 import { AnimatePresence, motion } from "motion/react";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 
 import { Button, IconButton } from "./button";
 import { Checkbox, type Checked } from "./checkbox";
 import { useMenu, type MenuEntry } from "./context-menu";
+import { pageList } from "./pager-logic";
 import { PixelIcon } from "./pixel/icons";
 import { Tip } from "./tabs";
 
@@ -222,22 +223,55 @@ export function DataTable<T>({
   );
 }
 
-/** Page numbers under a table. */
-export function Pager({ page, pages, total, onPage, noun = "prints" }: { page: number; pages: number; total: number; onPage: (page: number) => void; noun?: string }) {
-  if (pages <= 1) return <p className="tnum mt-3 text-[0.86rem] text-quiet">{total} {noun}</p>;
+/**
+ * Page numbers under a table: what is shown on the left; Back, the pages and
+ * Next on the right. The page you are on wears the yellow marker sticker,
+ * which slides to the next one. Far-off pages fold into "…". On phones the
+ * numbers fold into "5 / 20" between the arrows.
+ */
+export function Pager({ page, pages, total, onPage, noun = "prints", summary }: { page: number; pages: number; total: number; onPage: (page: number) => void; noun?: string; /** The words on the left; "70 prints" when left out. */ summary?: ReactNode }) {
+  const id = useId();
+  const words = <p className="tnum min-w-0 text-[0.86rem] text-quiet">{summary ?? `${total} ${noun}`}</p>;
+  if (pages <= 1) return <div className="mt-3">{words}</div>;
+  const go = (to: number) => to !== page && to >= 1 && to <= pages && onPage(to);
   return (
-    <div className="mt-3 flex items-center justify-between gap-3">
-      <p className="tnum text-[0.86rem] text-quiet">
-        {total} {noun} · page {page} of {pages}
-      </p>
-      <div className="flex gap-2">
-        <Button size="s" icon="left" onClick={() => onPage(page - 1)} disabled={page <= 1}>
-          Back
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      {words}
+      <nav aria-label="Pages" className="flex items-center gap-1.5">
+        <Button size="s" icon="left" onClick={() => go(page - 1)} disabled={page <= 1}>
+          <span className="max-[25rem]:sr-only">Back</span>
         </Button>
-        <Button size="s" trail="right" onClick={() => onPage(page + 1)} disabled={page >= pages}>
-          Next
+        <ol className="hidden items-center gap-0.5 sm:flex">
+          {pageList(page, pages).map((n, i) =>
+            n === "gap" ? (
+              <li key={`gap-${i}`} aria-hidden className="grid h-8 w-5 select-none place-items-end pb-2 font-hand text-[1.05rem] leading-none text-faint">
+                …
+              </li>
+            ) : (
+              <li key={n}>
+                <button
+                  type="button"
+                  onClick={() => go(n)}
+                  aria-label={`Page ${n}`}
+                  aria-current={n === page ? "page" : undefined}
+                  className={`tnum relative grid h-8 min-w-8 place-items-center px-1.5 text-[0.86rem] font-semibold transition-colors ${
+                    n === page ? "text-on-marker" : "swipe rounded-[7px_3px_6px_4px/4px_6px_3px_7px] text-quiet [--swipe:var(--ui-swipe-soft)] hover:text-text"
+                  }`}
+                >
+                  {n === page && <motion.span layoutId={`page-${id}`} aria-hidden className="px absolute inset-[1px] -rotate-3 bg-flame [--px-c:var(--color-ink)] [--px-d:2px] [--px-dc:var(--color-ink)] [--px-r:7px]" transition={{ type: "spring", stiffness: 520, damping: 34 }} />}
+                  <span className="relative">{n}</span>
+                </button>
+              </li>
+            ),
+          )}
+        </ol>
+        <span className="tnum px-1.5 text-[0.86rem] font-semibold text-quiet sm:hidden">
+          <span className="text-text">{page}</span> / {pages}
+        </span>
+        <Button size="s" trail="right" onClick={() => go(page + 1)} disabled={page >= pages}>
+          <span className="max-[25rem]:sr-only">Next</span>
         </Button>
-      </div>
+      </nav>
     </div>
   );
 }
