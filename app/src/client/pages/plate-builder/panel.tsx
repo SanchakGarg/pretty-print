@@ -14,14 +14,14 @@ import { Select, Swatch, type Option } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
 import { colourOf, filamentById, isFilamentId, type Colour } from "@shared/filaments";
-import { colourDistance, family } from "@shared/tray-match";
+import { family } from "@shared/tray-match";
 import { colourLabel, hexOfColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
 import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, IRONING_MODES, SEAM_AND_COLOUR_DEFAULTS, SUPPORT_STYLES, type PrintSettings } from "@shared/print-settings";
 
 import { NozzleHeads, headsOf } from "../plate/nozzle-heads";
 import { ColourSettings, SeamSettings } from "./colour-settings";
-import { NEAR, isEmptyBox, materialOfSpool, paletteName, type Spool } from "./filaments";
+import { isEmptyBox, materialOfSpool, paletteName, type Spool } from "./filaments";
 import type { TowerBox } from "./prime-tower";
 import { pickable } from "./pickable";
 import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, parseProcess, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices, type Printer } from "./choices";
@@ -737,9 +737,6 @@ function BoxColours({
   const isOn = (c: Colour) => (box.spoolColourId ? box.spoolColourId === c.id : c.name === box.colourName || c.hex.toLowerCase() === box.colourHex.toLowerCase());
   const on = colours.find(isOn);
   const toolchanger = spools.some((s) => s.spool.toolhead !== null);
-  // The AMS spool the box prints from: a colour far from it lets go of it.
-  const tied = box.tray !== null ? spools.find((s) => s.on && s.spool.colourHex) : undefined;
-  const far = tied ? colours.some((c) => colourDistance(c.hex, tied.spool.colourHex!) > NEAR) : false;
   return (
     <>
       {spools.length > 0 ? (
@@ -774,7 +771,6 @@ function BoxColours({
             <p className="m-0 text-[0.8rem] text-quiet">No colours for {box.material} yet.</p>
           )}
           {!own && profile && <p className="m-0 text-[0.76rem] leading-snug text-faint">{profileLabel(profile)} has no colours of its own.</p>}
-          {far && <p className="m-0 text-[0.76rem] leading-snug text-faint">A colour far from {tied!.spool.place}'s unties this box from it; Send then picks the nearest spool.</p>}
         </>
       )}
       {remove && (
