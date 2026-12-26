@@ -26,7 +26,7 @@ import { JobSection } from "../printers/job";
 import { useMaintenance, usePrinterMenu } from "../printers/printer-menu";
 import { SyncButton } from "../printers/sync-button";
 import { SetUp, SetUpForm } from "../printers/set-up";
-import { PrinterTag, drawingOf } from "../printers/status";
+import { drawingOf } from "../printers/status";
 import { TempPanel } from "../printers/temp-panel";
 import { ControlsSection } from "../printers/toolhead";
 import { Toolheads } from "../printers/toolheads";
@@ -117,7 +117,6 @@ function Printer({ printer }: { printer: PrinterView }) {
               <IdChip code={printer.code} className="mt-1.5" />
             </div>
             <div className="flex flex-col items-end gap-2">
-              <PrinterTag printer={printer} />
               <div className="flex items-center gap-2">
                 <EStop printer={printer} />
                 <SyncButton printers={[printer]} label="Sync now" />
