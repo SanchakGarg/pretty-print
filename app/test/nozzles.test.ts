@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { nozzleDiametersOf, nozzlesOf, readingsOf, keepBothNozzles } from "@server/bambu/readings";
-import { bestNozzle, nozzleChoices, sendProblem, sendTarget, sizeProblem } from "@shared/nozzles";
+import { bestNozzle, filamentCapacity, multiFilament, nozzleChoices, sendProblem, sendTarget, sizeProblem } from "@shared/nozzles";
+import { clashWords, kindClash } from "@shared/plate-filaments";
 import { sameFamily } from "@shared/tray-match";
 import type { AmsTray, PrinterState } from "@shared/printer-state";
 import { extruderPlan } from "../../slicer/src/extruder.js";
@@ -156,5 +157,47 @@ describe("sendTarget", () => {
   it("uses the chosen toolhead on the U1", () => {
     const s = live({ toolheads: [head(0, "PLA", "#F00"), head(2, "PLA", "#F00")] });
     expect(sendTarget(u1, { extruder: 0 }, o(null, 2), s)).toEqual({ extruder: 2, reslice: true });
+  });
+});
+
+describe("what a printer can hold at once", () => {
+  const p2s = { look: { base: "bambu-p2", extruders: 1, ams: true, spools: 0 }, link: "bambu" } as const;
+  const noAms = { look: { base: "bambu-p2", extruders: 1, ams: false, spools: 0 }, link: "bambu" } as const;
+  const core = { look: { base: "prusa", extruders: 1, ams: false, spools: 1 }, link: "prusalink" } as const;
+  // The pretend H2C: four AMS slots (one empty) and the left spool, as it reports.
+  const h2cState = live({ trays: [tray(0, 0, "PLA", "#F00"), tray(1, 0, null, null), tray(2, 0, "PLA", "#0F0"), tray(3, 0, "PETG", "#00F"), tray(254, 1, "PLA", "#FF0", -1), tray(255, 0, null, null, -1)] });
+  const p2sState = live({ trays: [0, 1, 2, 3].map((i) => tray(i, 0, i === 0 ? "PLA" : null, i === 0 ? "#F00" : null)) });
+
+  it("multiFilament: several nozzles, or a Bambu with an AMS (live, else as known)", () => {
+    expect(multiFilament(h2, null)).toBe(true);
+    expect(multiFilament(u1, null)).toBe(true);
+    expect(multiFilament(p2s, null)).toBe(true);
+    expect(multiFilament(p2s, p2sState)).toBe(true);
+    expect(multiFilament(noAms, null)).toBe(false);
+    expect(multiFilament(noAms, live({ trays: [tray(254, 0, "PLA", "#F00", -1)] }))).toBe(false);
+    expect(multiFilament(p2s, live({ trays: [tray(254, 0, "PLA", "#F00", -1)] }))).toBe(false);
+    expect(multiFilament(core, null)).toBe(false);
+  });
+
+  it("filamentCapacity: AMS slots with the empty ones, outside spools that hold something, toolheads", () => {
+    expect(filamentCapacity(h2, h2cState)).toBe(5);
+    expect(filamentCapacity(p2s, p2sState)).toBe(4);
+    expect(filamentCapacity(u1, live({ toolheads: [head(0, "PLA", "#F00"), head(1, null, null)] }))).toBe(2);
+    expect(filamentCapacity(u1, null)).toBe(4);
+    expect(filamentCapacity(p2s, null)).toBe(4);
+    expect(filamentCapacity(noAms, null)).toBe(1);
+    expect(filamentCapacity(core, null)).toBe(1);
+    // An AMS HT is one tray.
+    expect(filamentCapacity(p2s, live({ trays: [tray(128, 0, "PLA", "#F00", 128)] }))).toBe(1);
+  });
+
+  it("kindClash: one kind per nozzle, every filament on nozzle 0 with one nozzle, empty boxes ignored", () => {
+    const pla = { material: "PLA" };
+    const petg = { material: "PETG-CF" };
+    expect(kindClash([pla, petg], [0, 1], false)).toBeNull();
+    expect(kindClash([pla, petg], [1, 1], false)).toEqual({ extruder: 1, materials: ["PLA", "PETG"] });
+    expect(kindClash([pla, petg], [null, null], true)).toEqual({ extruder: 0, materials: ["PLA", "PETG"] });
+    expect(kindClash([pla, { material: "" }], [0, 0], false)).toBeNull();
+    expect(clashWords({ materials: ["PLA", "PETG"] }, "the left nozzle")).toBe("PETG can't share the left nozzle with PLA: one kind per nozzle.");
   });
 });

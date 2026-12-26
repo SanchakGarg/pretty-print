@@ -59,7 +59,7 @@ export function clampColour(colour: ColourPaint | undefined, count: number): Col
 
 /**
  * The first nozzle or toolhead that would print two kinds of filament (PLA and PETG), or null when none
- * would. Allowed (the slicer purges between them), but worth a word: the two kinds stick to each other badly. `extruders[i]` is filament i's nozzle (null: not tied to one yet).
+ * would. `extruders[i]` is filament i's nozzle (null: not tied to one yet).
  */
 export function nozzleMixup(filaments: ReadonlyArray<Pick<PlateFilament, "material">>, extruders: ReadonlyArray<number | null | undefined>): { extruder: number; materials: string[] } | null {
   const kinds = new Map<number, string[]>();
@@ -75,6 +75,14 @@ export function nozzleMixup(filaments: ReadonlyArray<Pick<PlateFilament, "materi
   return null;
 }
 
-/** "PLA and PETG share the left nozzle. …": a warning, never a reason to stop. */
-export const mixupWords = (m: { materials: string[] }, where: string) =>
-  `${m.materials.join(" and ")} share ${where}. Different kinds don't stick to each other well: fine for supports, weak where the parts must hold together.`;
+/**
+ * Like `nozzleMixup`, for the rule that a nozzle prints one kind of filament: filaments with no material
+ * (empty boxes) are ignored, and on a one-nozzle printer every filament is on nozzle 0.
+ */
+export function kindClash(filaments: ReadonlyArray<Pick<PlateFilament, "material">>, extruders: ReadonlyArray<number | null | undefined>, singleNozzle: boolean): { extruder: number; materials: string[] } | null {
+  const real = filaments.map((f, i) => ({ f, e: singleNozzle ? 0 : extruders[i] })).filter((x) => x.f.material);
+  return nozzleMixup(real.map((x) => x.f), real.map((x) => x.e));
+}
+
+/** "PETG can't share the left nozzle with PLA: one kind per nozzle." The first kind was there first. */
+export const clashWords = (m: { materials: string[] }, where: string) => `${m.materials.slice(1).join(" and ")} can't share ${where} with ${m.materials[0]}: one kind per nozzle.`;

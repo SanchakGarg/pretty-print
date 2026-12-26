@@ -1,4 +1,4 @@
-import { clampColour, filamentsOf, plateSlotsUsed } from "@shared/plate-filaments";
+import { clampColour, clashWords, filamentsOf, kindClash, plateSlotsUsed } from "@shared/plate-filaments";
 import { TransactionRollbackError, and, asc, count, desc, eq, ilike, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import { getLink } from "@server/bambu/monitor";
@@ -14,7 +14,7 @@ import { extruderAreasFor, reachOfSlice } from "@server/reach";
 import { SlicerError, catalogue, slicePlate, type SliceRequest, sliceProgress, slicerHealth } from "@server/slicer";
 import type { NewPlateInput, Person, PlateDetail, PlateFilament, PlateView, SendInput, SlicingView } from "@shared/api";
 import { colourOf } from "@shared/filaments";
-import { nozzleCount } from "@shared/nozzles";
+import { MAX_SLOTS, isToolchanger, multiFilament, nozzleCount, nozzleWhere } from "@shared/nozzles";
 import { machineFor, reportedSizes, reportsNozzleOf, sameSize, sizesOf } from "@shared/nozzle-sizes";
 import { stemOf, tidyPlateName, uniqueNames } from "@shared/plate-name";
 import type { PrinterBed } from "@shared/geometry/printers";
@@ -312,11 +312,11 @@ export const heldBy = (plate: { objects: ReadonlyArray<Pick<PlateObject, "partId
   return out;
 };
 
-/** The most filaments one plate may use (the slicer writes colours up to slot 17). */
-export const MAX_FILAMENTS = 16;
+/** The most filaments (boxes) one plate may use. */
+export const MAX_FILAMENTS = MAX_SLOTS;
 
 /** Why a plate with several colours cannot go to this printer. */
-const ONE_COLOUR_ONLY = "Only a printer with several nozzles or toolheads can print a plate in more than one colour.";
+const ONE_COLOUR_ONLY = "This printer holds one filament at a time.";
 
 /**
  * A plate's filaments as they are stored, or null when the plate names none: slot 1 must be the plate's own
@@ -332,7 +332,18 @@ export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "fil
     throw new HttpError(400, "The first colour of the plate does not match the plate's own filament. Pick it again.");
   }
   if (list.length > 1 && !canPaintColour(printer)) throw new HttpError(409, ONE_COLOUR_ONLY, { filaments: ONE_COLOUR_ONLY });
-  // Kinds of filament may mix on a plate, even on one nozzle: the builder warns about it, nothing stops it.
+  // One kind of filament per nozzle (on a one-nozzle printer, per printer): PLA and PETG never share one.
+  if (list.length > 1) {
+    const view = { link: linkKindOf(printer), look: printer.look ?? lookOf(printer.brand, printer.model) };
+    const live = getLink(printer.id)?.state;
+    const count = nozzleCount(view, live);
+    const single = !isToolchanger(view, live) && count < 2;
+    const clash = kindClash(list, filamentMapOf({ printer }, list), single);
+    if (clash) {
+      const words = clashWords(clash, nozzleWhere(view, clash.extruder, count));
+      throw new HttpError(409, words, { filaments: words });
+    }
+  }
   return list.map((f, i) => {
     // A colour from the list gives its own hex; any other keeps the one it came with (a spool's own colour).
     const known = colourOf(f.material, f.colourName);
@@ -341,10 +352,10 @@ export function checkFilaments(printer: Printer, input: Pick<NewPlateInput, "fil
   });
 }
 
-/** True when the printer has several nozzles or toolheads (an H2C, a U1): the only ones that paint colour. */
+/** True when a plate can hold several filaments on this printer: several nozzles or toolheads, or an AMS. */
 export function canPaintColour(printer: Printer): boolean {
   const live = getLink(printer.id)?.state;
-  return nozzleCount({ link: linkKindOf(printer), look: printer.look ?? lookOf(printer.brand, printer.model) }, live) >= 2;
+  return multiFilament({ link: linkKindOf(printer), look: printer.look ?? lookOf(printer.brand, printer.model) }, live);
 }
 
 /**

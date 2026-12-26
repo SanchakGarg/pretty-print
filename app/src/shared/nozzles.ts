@@ -286,10 +286,38 @@ export function sendTarget(
   return { extruder, reslice: extruder !== plate.extruder };
 }
 
-/**
- * Colour can be painted on a plate only for a printer with several nozzles or toolheads (an H2C, a U1).
- * One nozzle with an AMS (a P2S) prints one colour per plate: the tool is shown, but off.
- */
-export const colourPaintAllowed = (printer: Look, live: PrinterState | null | undefined) => nozzleCount(printer, live) >= 2;
+/** The most filament boxes (slicer slots) a plate may hold. */
+export const MAX_SLOTS = 10;
 
-export const COLOUR_PAINT_OFF = "Needs a printer with several nozzles or toolheads.";
+/** A toolchanger (a U1, or a Klipper printer that reports toolheads): its toolheads are its filament slots. */
+export const isToolchanger = (printer: Look, live: PrinterState | null | undefined) =>
+  printer.link !== "bambu" && ((live?.toolheads?.length ?? 0) > 0 || (printer.look.base === "snapmaker" && printer.look.spools === 4));
+
+/**
+ * A plate can hold several filaments on this printer: it has several nozzles or toolheads, or it is a Bambu with
+ * an AMS (live trays with a unit of 0 or more; while nothing is reported, what the printer is known to have).
+ */
+export function multiFilament(printer: Look, live: PrinterState | null | undefined): boolean {
+  if (nozzleCount(printer, live) >= 2) return true;
+  if (printer.link !== "bambu") return false;
+  const trays = live?.trays ?? [];
+  return trays.length > 0 ? trays.some((t) => t.unit >= 0) : printer.look.ams;
+}
+
+/**
+ * How many filaments the printer can hold at once, one box each: a toolchanger's toolheads; a Bambu's AMS slots
+ * (empty ones too, an AMS HT counting one) plus outside spools with filament in them; anything else 1.
+ */
+export function filamentCapacity(printer: Look, live: PrinterState | null | undefined): number {
+  if (isToolchanger(printer, live)) return nozzleCount(printer, live);
+  if (printer.link !== "bambu") return 1;
+  const trays = live?.trays ?? [];
+  const held = trays.filter((t) => t.unit >= 0 || t.type).length;
+  if (held > 0) return held;
+  return printer.look.ams ? 4 : Math.max(1, nozzleCount(printer, live));
+}
+
+/** "the left nozzle", "T3", "the nozzle": where a clash is, in words. */
+export const nozzleWhere = (printer: Look, index: number, count: number) => called({ label: nozzleLabel(printer, index, count) });
+
+export const COLOUR_PAINT_OFF = "Needs a printer with an AMS or several toolheads.";

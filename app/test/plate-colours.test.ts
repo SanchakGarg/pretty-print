@@ -21,6 +21,9 @@ beforeAll(async () => {
 const printer = (brand: string, model: string, link = "bambu") => ({ id: `fake-${model}`, brand, model, link, look: null, name: model }) as never;
 const H2C = () => printer("Bambu Lab", "H2C");
 const P2S = () => printer("Bambu Lab", "P2S");
+const NO_AMS = () => ({ id: "fake-a1m", brand: "Bambu Lab", model: "A1 mini", link: "bambu", look: { base: "bambu-p2", extruders: 1, ams: false, spools: 0 }, name: "A1 mini" }) as never;
+const U1 = () => ({ id: "fake-u1", brand: "Snapmaker", model: "U1", link: "moonraker", look: { base: "snapmaker", extruders: 1, ams: false, spools: 4 }, name: "U1" }) as never;
+const petg = (colourName: string, over: Partial<PlateFilament> = {}) => fil(colourName, { material: "PETG", profile: "Bambu PETG Basic", ...over });
 
 const fil = (colourName: string, over: Partial<PlateFilament> = {}): PlateFilament => ({ material: "PLA", colourName, colourHex: "#000000", profile: "Bambu PLA Basic", tray: null, extruder: null, ...over });
 const own = { filament: "PLA", colourName: "Black", filamentPreset: "Bambu PLA Basic" } as const;
@@ -35,8 +38,23 @@ describe("checkFilaments", () => {
     expect(list).toHaveLength(2);
     expect(list[1]!.colourHex).not.toBe("#000000");
   });
-  it("turns several colours away on one nozzle", () => {
-    expect(() => plates.checkFilaments(P2S(), { ...own, filaments: [fil("Black"), fil("Red")] })).toThrow(/several nozzles/);
+  it("turns several colours away on a printer with no AMS and one nozzle", () => {
+    expect(() => plates.checkFilaments(NO_AMS(), { ...own, filaments: [fil("Black"), fil("Red")] })).toThrow(/one filament at a time/);
+  });
+  it("lets a P2S print several colours of one kind, but never two kinds", () => {
+    expect(plates.checkFilaments(P2S(), { ...own, filaments: [fil("Black"), fil("Red")] })).toHaveLength(2);
+    expect(() => plates.checkFilaments(P2S(), { ...own, filaments: [fil("Black"), petg("Black")] })).toThrow("PETG can't share the nozzle with PLA: one kind per nozzle.");
+  });
+  it("turns away two kinds on one nozzle of an H2C, but not one kind per nozzle", () => {
+    expect(() => plates.checkFilaments(H2C(), { ...own, filaments: [fil("Black", { extruder: 1 }), petg("Black", { extruder: 1 })] })).toThrow("PETG can't share the left nozzle with PLA: one kind per nozzle.");
+    expect(plates.checkFilaments(H2C(), { ...own, filaments: [fil("Black", { extruder: 0 }), petg("Black", { extruder: 1 })] })).toHaveLength(2);
+    // Trays name their nozzle too: both default to the right when the printer says nothing.
+    expect(() => plates.checkFilaments(H2C(), { ...own, filaments: [fil("Black"), petg("Black")] })).toThrow(/right nozzle/);
+  });
+  it("turns away two kinds on one toolhead of a U1, and more boxes than 10", () => {
+    expect(() => plates.checkFilaments(U1(), { ...own, filaments: [fil("Black", { extruder: 2 }), petg("Black", { extruder: 2 })] })).toThrow(/T3/);
+    expect(plates.checkFilaments(U1(), { ...own, filaments: [fil("Black"), petg("Black")] })).toHaveLength(2);
+    expect(() => plates.checkFilaments(H2C(), { ...own, filaments: Array.from({ length: 11 }, () => fil("Black")) })).toThrow(/10 colours at most/);
   });
   it("wants the first colour to be the plate's own", () => {
     expect(() => plates.checkFilaments(H2C(), { ...own, filaments: [fil("Red"), fil("Black")] })).toThrow(/first colour/);
@@ -49,11 +67,14 @@ describe("checkPaint", () => {
     expect(kept!.paint.colour).toEqual({ base: 1, slots: { 2: [4, 5] } });
     expect(kept!.paint.enforce).toEqual([1]);
   });
-  it("refuses painted colour on one nozzle", () => {
-    expect(() => plates.checkPaint(P2S(), [part({ base: 1, slots: { "2": [4] } })], 2)).toThrow(/several nozzles/);
+  it("keeps painted colour on a P2S, which has an AMS", () => {
+    expect(plates.checkPaint(P2S(), [part({ base: 1, slots: { "2": [4] } })], 2)[0]!.paint.colour).toEqual({ base: 1, slots: { 2: [4] } });
+  });
+  it("refuses painted colour on a printer that holds one filament", () => {
+    expect(() => plates.checkPaint(NO_AMS(), [part({ base: 1, slots: { "2": [4] } })], 2)).toThrow(/one filament at a time/);
   });
   it("stores the plain part without a colour", () => {
-    expect(plates.checkPaint(P2S(), [part({ base: 1, slots: {} })], 1)[0]!.paint).toEqual({ enforce: [1], block: [] });
+    expect(plates.checkPaint(NO_AMS(), [part({ base: 1, slots: {} })], 1)[0]!.paint).toEqual({ enforce: [1], block: [] });
   });
 });
 
@@ -118,5 +139,22 @@ describe("resolveSlice with several filaments", () => {
     });
     expect(r.filaments).toEqual(["Base A", "Base B"]);
     expect(r.filamentOverrides).toEqual([{ nozzle_temperature: ["200"] }, { nozzle_temperature: ["250"] }]);
+  });
+});
+
+describe("a U1 send that moves a colour to another toolhead", () => {
+  const u1 = { id: "none", link: "moonraker" } as never;
+  const plate = { printer: u1, filaments: [fil("Black", { extruder: 0 }), fil("Red", { extruder: 1 })] } as never;
+  const send = { bedLevelling: true, flowCali: false, timelapse: false, amsTray: null };
+  it("takes the toolheads chosen, with no trays, and the filament-to-toolhead map changes, so the plate is sliced again", () => {
+    const planned = sending.chosenFilaments(plate, send);
+    const picked = sending.chosenFilaments(plate, { ...send, filaments: [{ tray: null, extruder: 0 }, { tray: null, extruder: 2 }] });
+    expect(picked.map((f) => [f.tray, f.extruder])).toEqual([[null, 0], [null, 2]]);
+    expect(plates.filamentMapOf(plate as never, planned)).toEqual([0, 1]);
+    expect(plates.filamentMapOf(plate as never, picked)).toEqual([0, 2]);
+  });
+  it("keeps the same map, so no reslice, when the toolheads are as planned (two boxes may not share a tray, but may share a toolhead)", () => {
+    const same = sending.chosenFilaments(plate, { ...send, filaments: [{ tray: null, extruder: 0 }, { tray: null, extruder: 1 }] });
+    expect(plates.filamentMapOf(plate as never, same)).toEqual(plates.filamentMapOf(plate as never, sending.chosenFilaments(plate, send)));
   });
 });

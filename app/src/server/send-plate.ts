@@ -20,8 +20,8 @@ import { appWorkDir, dataPath, removeStored } from "@server/storage";
 import type { PlateFilament, SendInput } from "@shared/api";
 import { colourOf } from "@shared/filaments";
 import { NO_COLOUR_SETTINGS, colourLabel } from "@shared/profile-colours";
-import { nozzleCount, sendProblem, sendTarget } from "@shared/nozzles";
-import { filamentsOf } from "@shared/plate-filaments";
+import { isToolchanger, nozzleCount, nozzleWhere, sendProblem, sendTarget } from "@shared/nozzles";
+import { clashWords, filamentsOf, kindClash } from "@shared/plate-filaments";
 import { lookOf } from "@shared/printer-look";
 
 /** What a printer reports while it has nothing on: free to start a print. */
@@ -66,14 +66,15 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
 
   const view = { ...printer, look: printer.look ?? lookOf(printer.brand, printer.model), link: linkKindOf(printer) };
   const planned = filamentsOf(plate);
-  // Only a Bambu printer is told its nozzle and tray choices; a toolchanger's slots are its toolheads.
-  const picked = printer.link === "bambu" ? chosenFilaments(plate, options) : planned;
+  // A Bambu is told its tray and nozzle choices; a toolchanger its toolheads (its slots). Other printers print what was planned.
+  const toolchanger = isToolchanger(view, link.state);
+  const picked = printer.link === "bambu" || toolchanger ? chosenFilaments(plate, options) : planned;
   const several = picked.length > 1;
   let extruder: number | null;
   let reslice: boolean;
   let filaments: PlateFilament[] | null = null;
-  if (options.filaments && printer.link === "bambu" && nozzleCount(view, link.state) >= 2) {
-    // A filament moved to the other nozzle means slicing the plate again for it.
+  if (options.filaments && (toolchanger || (printer.link === "bambu" && nozzleCount(view, link.state) >= 2))) {
+    // A filament moved to the other nozzle or toolhead means slicing the plate again for it.
     const was = filamentMapOf(plate, planned);
     const now = filamentMapOf(plate, picked);
     reslice = now.some((n, i) => n !== was[i]);
@@ -84,6 +85,12 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
     ({ extruder, reslice } = target);
     // The nozzle moves in the stored colour too, or the slice would follow the old one.
     if (reslice && plate.filaments) filaments = planned.map((f, i) => (i === 0 ? { ...f, extruder } : f));
+  }
+  // One kind of filament per nozzle: PLA and PETG never share one (a one-nozzle printer has just the one).
+  if (picked.length > 1) {
+    const count = nozzleCount(view, link.state);
+    const clash = kindClash(picked, filamentMapOf(plate, picked), !toolchanger && count < 2);
+    if (clash) throw new HttpError(409, clashWords(clash, nozzleWhere(view, clash.extruder, count)));
   }
   // The first problem any filament has: its nozzle, its tray's material, the size on the nozzle.
   const map = several ? filamentMapOf(plate, picked) : null;
@@ -105,7 +112,7 @@ export async function sendPlate(plate: PlateRow, options: SendInput): Promise<"s
   // One tray per filament, in slot order; one filament keeps working with `amsTray` as older clients send it.
   const trays = several ? picked.map((f) => f.tray) : [options.filaments?.[0]?.tray ?? options.amsTray ?? picked[0]!.tray];
   // What this send chose is kept with the plate, for the plate's page and for printing it again.
-  const keep = options.filaments && printer.link === "bambu" ? picked : null;
+  const keep = options.filaments && (printer.link === "bambu" || toolchanger) ? picked : null;
 
   const claimed = await db
     .update(plates)

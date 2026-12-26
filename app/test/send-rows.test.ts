@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bestRow, filamentLines, groupHeader, hotendOptions, hotendsOf, movesSide, rowWarning, rowWords, sendGroups, sendInputFor, sendOptionsFor, slicedNozzle, startHotend } from "@client/pages/plate/send-rows";
+import { bestRow, defaultSource, filamentLines, groupHeader, hotendOptions, hotendsOf, linkedSlots, movesSide, rowWarning, rowWords, sendGroups, sendInputFor, sendOptionsFor, slicedNozzle, sourceBlock, sourcesFor, startHotend } from "@client/pages/plate/send-rows";
 import type { PlateFilament } from "@shared/api";
 import { nozzleChoices } from "@shared/nozzles";
 import { nozzleMismatch, readingsOf } from "@client/pages/printers/nozzle-words";
@@ -171,8 +171,9 @@ describe("the plate's filaments in the send dialog", () => {
 
   it("sends a one-filament plate as before: its tray and its own nozzle", () => {
     const lines = filamentLines(p2s, live({ trays: [tray(2, 0, "PLA", "#FF0000")] }), [fil({ tray: 2 })]);
-    expect(sendInputFor(lines, checks, null)).toEqual({ amsTray: 2, ...checks, extruder: null });
-    expect(sendInputFor(lines, checks, undefined)).toEqual({ amsTray: 2, ...checks });
+    const filaments = [{ tray: 2, extruder: 0, hotend: null }];
+    expect(sendInputFor(lines, checks, null)).toEqual({ amsTray: 2, ...checks, extruder: null, filaments });
+    expect(sendInputFor(lines, checks, undefined)).toEqual({ amsTray: 2, ...checks, filaments });
   });
 
   it("sends every filament's tray on a plate of several", () => {
@@ -242,5 +243,76 @@ describe("the H2C's hotends", () => {
   it("sends each filament's side and hotend, slot 1's side as the plate's nozzle", () => {
     const lines = filamentLines(h2, state, [{ material: "PLA", colourName: "R", colourHex: "#FF0000", profile: "p", tray: 4, extruder: 1 }]);
     expect(sendInputFor(lines, checks, 0, [{ side: 1, hotend: 17 }])).toEqual({ amsTray: 4, ...checks, extruder: 1, filaments: [{ tray: 4, extruder: 1, hotend: 17 }] });
+  });
+});
+
+describe("mapping boxes to what is loaded", () => {
+  const fil = (over: Partial<PlateFilament>): PlateFilament => ({ material: "PLA", colourName: "Red", colourHex: "#FF0000", profile: "p", tray: null, extruder: null, ...over });
+  const u1State = live({ toolheads: [head(0, "PLA", "#FF0000"), head(1, "PETG", "#00FF00"), head(2, "PLA", "#0000FF"), head(3, null, null)] });
+  const p2sState = live({ trays: [tray(0, 0, "PLA", "#FF0000"), tray(1, 0, "PETG", "#00FF00"), tray(2, 0, null, null), tray(3, 0, "PLA", "#0000FF")] });
+  const line = (slot: number, over: Partial<PlateFilament>) => ({ slot, filament: fil(over) });
+
+  it("lists the loaded sources only, with the toolhead or tray and the nozzle it feeds", () => {
+    expect(sourcesFor(u1, u1State).map((s) => [s.key, s.tray, s.toolhead, s.feeds, s.type])).toEqual([
+      ["head-0", null, 0, 0, "PLA"],
+      ["head-1", null, 1, 1, "PETG"],
+      ["head-2", null, 2, 2, "PLA"],
+    ]);
+    expect(sourcesFor(p2s, p2sState).map((s) => [s.key, s.tray, s.toolhead, s.feeds, s.place])).toEqual([
+      ["tray-0", 0, null, null, "AMS 1 · slot 1"],
+      ["tray-1", 1, null, null, "AMS 1 · slot 2"],
+      ["tray-3", 3, null, null, "AMS 1 · slot 4"],
+    ]);
+    expect(sourcesFor(h2, h2State).map((s) => [s.key, s.feeds])).toEqual([["tray-0", 0], ["tray-255", 0], ["tray-4", 1]]);
+  });
+
+  it("starts a box on its own tray, or the toolhead it feeds", () => {
+    const sources = sourcesFor(u1, u1State);
+    expect(defaultSource({ tray: null, feeds: 2 }, sources)?.key).toBe("head-2");
+    expect(defaultSource({ tray: null, feeds: null }, sources)).toBeUndefined();
+    expect(defaultSource({ tray: 3, feeds: 0 }, sourcesFor(p2s, p2sState))?.key).toBe("tray-3");
+  });
+
+  it("blocks another kind than the box, and two kinds on one nozzle among the picks", () => {
+    const sources = sourcesFor(u1, u1State);
+    const lines = [line(1, { material: "PLA" }), line(2, { material: "PETG" })];
+    expect(sourceBlock(lines[0]!, sources[1]!, {}, lines, false)).toBe("Holds PETG; this colour is PLA.");
+    expect(sourceBlock(lines[0]!, sources[0]!, {}, lines, false)).toBeNull();
+    // On a P2S every tray is the one nozzle: PETG next to a chosen PLA box cannot be.
+    const trays = sourcesFor(p2s, live({ trays: [tray(0, 0, "PLA", "#F00"), tray(1, 0, "PETG", "#0F0")] }));
+    expect(sourceBlock(lines[1]!, trays[1]!, { 1: trays[0] }, lines, true)).toBe("PETG can't share the nozzle with PLA: one kind per nozzle.");
+    expect(sourceBlock(lines[1]!, trays[1]!, {}, lines, true)).toBeNull();
+    // On an H2C, PETG on the left next to PLA on the right is fine; on the same side it is not.
+    const h2Sources = sourcesFor(h2, live({ trays: [tray(0, 0, "PLA", "#F00"), tray(4, 1, "PETG", "#0F0"), tray(1, 0, "PETG", "#00F")] }));
+    expect(sourceBlock(lines[1]!, h2Sources.find((s) => s.tray === 4)!, { 1: h2Sources[0] }, lines, false)).toBeNull();
+    expect(sourceBlock(lines[1]!, h2Sources.find((s) => s.tray === 1)!, { 1: h2Sources[0] }, lines, false)).toBe("PETG can't share the right nozzle with PLA: one kind per nozzle.");
+  });
+
+  it("groups boxes that share one source", () => {
+    const sources = sourcesFor(p2s, p2sState);
+    expect(linkedSlots({ 1: sources[0], 2: sources[2], 3: sources[0], 4: undefined, 5: sources[2] })).toEqual([[1, 3], [2, 5]]);
+    expect(linkedSlots({ 1: sources[0], 2: sources[1] })).toEqual([]);
+  });
+
+  it("always sends one entry per filament: a U1's toolhead, a P2S's tray, an H2C's side and hotend", () => {
+    const uLines = filamentLines(u1, u1State, [fil({ extruder: 0 }), fil({ material: "PETG", extruder: 1 })]);
+    const uSources = sourcesFor(u1, u1State);
+    expect(sendInputFor(uLines, checks, undefined, undefined, { 2: uSources[2] }).filaments).toEqual([
+      { tray: null, extruder: 0, hotend: null },
+      { tray: null, extruder: 2, hotend: null },
+    ]);
+    const pLines = filamentLines(p2s, p2sState, [fil({ tray: 0 }), fil({ tray: 3 })]);
+    const pSources = sourcesFor(p2s, p2sState);
+    const sent = sendInputFor(pLines, checks, undefined, undefined, { 2: pSources[0] });
+    expect(sent.amsTray).toBe(0);
+    expect(sent.filaments).toEqual([
+      { tray: 0, extruder: 0, hotend: null },
+      { tray: 0, extruder: 0, hotend: null },
+    ]);
+    const hLines = filamentLines(h2, h2State, [fil({ tray: 0, extruder: 0 }), fil({ tray: 4, extruder: 1 })]);
+    expect(sendInputFor(hLines, checks, 0, [{ side: 0, hotend: 3 }, { side: 1, hotend: 9 }]).filaments).toEqual([
+      { tray: 0, extruder: 0, hotend: 3 },
+      { tray: 4, extruder: 1, hotend: 9 },
+    ]);
   });
 });

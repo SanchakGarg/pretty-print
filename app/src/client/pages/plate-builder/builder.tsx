@@ -61,7 +61,7 @@ import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
 import { ColourStrip } from "./colour-strip";
 import { keepTowerOnBed, towerBox, towerHits } from "./prime-tower";
-import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, spoolClash, spoolFilament, spoolProfile, spoolsOf, startFilaments, startOneFilament, withBase, withSpool, type Spool } from "./filaments";
+import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, spoolClash, spoolFilament, spoolProfile, spoolsOf, startOneFilament, startPalette, withBase, withSpool, type Spool } from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
@@ -237,7 +237,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           const part = known.get(p.id)?.part;
           return part ? [{ id: p.id, material: part.material, colourName: part.colourName, colourHex: part.colourHex }] : [];
         });
-        return [t.key, startFilaments(printer, t.material, asked, profile)];
+        return [t.key, startPalette(printer, viewFor(printer.code), asked, t.material, profile)];
       }),
     ),
   );

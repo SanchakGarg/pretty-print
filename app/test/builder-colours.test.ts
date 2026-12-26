@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Printer } from "@client/pages/plate-builder/choices";
-import { MIXED, canPaintColour, groupForPlates, materialOfSpool, nearestSpool, spoolClash, packFilaments, paletteName, rebind, spoolsOf, startFilaments, startOneFilament, withBase, withSpool } from "@client/pages/plate-builder/filaments";
+import { MIXED, boxBlock, canPaintColour, emptyBox, groupForPlates, isEmptyBox, materialOfSpool, nearestSpool, spoolClash, packFilaments, paletteName, rebind, reopenPalette, spoolsOf, startOneFilament, startPalette, withBase, withSpool } from "@client/pages/plate-builder/filaments";
 import type { PlateFilament } from "@shared/api";
 
 const printer = (over: Partial<Printer>): Printer =>
@@ -65,10 +65,11 @@ describe("the spools under the tools", () => {
     ]);
   });
 
-  it("paints colour only with several nozzles or toolheads", () => {
+  it("paints colour with several nozzles or toolheads, or an AMS", () => {
     expect(canPaintColour(h2c)).toBe(true);
     expect(canPaintColour(u1)).toBe(true);
-    expect(canPaintColour(p2s)).toBe(false);
+    expect(canPaintColour(p2s)).toBe(true);
+    expect(canPaintColour(printer({ look: { base: "bambu-p2", extruders: 1, ams: false, spools: 0 } }))).toBe(false);
   });
 
   it("finds the nearest spool of the same material", () => {
@@ -79,38 +80,88 @@ describe("the spools under the tools", () => {
   });
 });
 
-describe("base slots", () => {
-  it("starts each part on the loaded spool nearest the colour it asked for, one slot per spool used", () => {
-    const { filaments, base } = startFilaments(
+describe("the starting boxes", () => {
+  const red = { id: "b", colourName: "Red", colourHex: "#e5383b" };
+  it("makes one box per place the printer holds, from what is loaded, and each part takes the nearest box of its material", () => {
+    const { filaments, base } = startPalette(
       h2c,
-      "PLA",
+      undefined,
       [
         { id: "a", colourName: "Blue", colourHex: "#3b7dd8" },
-        { id: "b", colourName: "Red", colourHex: "#e5383b" },
+        red,
         { id: "c", colourName: "Purple", colourHex: "#4060d0" },
       ],
+      "PLA",
       "Generic PLA @BBL H2C",
     );
-    expect(filaments.map((f) => [f.tray, f.extruder, f.colourName, f.profile])).toEqual([
-      [4, 1, "Blue", "Generic PLA @BBL H2C"],
-      [0, 0, "Red", "Bambu PLA Basic @BBL H2C"],
+    expect(filaments.map((f) => [f.tray, f.extruder, f.colourName || "-"])).toEqual([
+      [0, 0, "Red"],
+      [1, 0, "White"],
+      [4, 1, "Blue"],
+      [5, 1, "Black"],
+      [null, null, "-"],
+      [254, 1, "Yellow"],
     ]);
-    expect(base).toEqual({ a: 1, b: 2, c: 1 });
+    expect(filaments[4]).toEqual(emptyBox());
+    expect(filaments[2]!.profile).toBe("Generic PLA @BBL H2C");
+    expect(base).toEqual({ a: 3, b: 1, c: 3 });
   });
 
-  it("puts every part on slot 1, its first part's colour, when none of the material is loaded", () => {
-    const { filaments, base } = startFilaments(h2c, "TPU", [{ id: "a", colourName: "Green", colourHex: "#37b24d" }, { id: "b", colourName: "Red", colourHex: "#e5383b" }], "Generic TPU");
-    expect(filaments).toEqual([{ material: "TPU", colourName: "Green", colourHex: "#37b24d", profile: "Generic TPU", spoolColourId: null, tray: null, extruder: null }]);
-    expect(base).toEqual({ a: 1, b: 1 });
+  it("adds a loose box of its own colour for a material nothing loaded holds, and later parts share it", () => {
+    const { filaments, base } = startPalette(h2c, undefined, [{ id: "a", colourName: "Green", colourHex: "#37b24d" }, red], "TPU", "Generic TPU");
+    expect(filaments).toHaveLength(7);
+    expect(filaments[6]).toMatchObject({ material: "TPU", colourName: "Green", profile: "Generic TPU", tray: null, extruder: null });
+    expect(base).toEqual({ a: 7, b: 7 });
   });
 
-  it("ties a U1's filaments to toolheads, not trays", () => {
-    const { filaments } = startFilaments(u1, "PLA", [{ id: "a", colourName: "Green", colourHex: "#37b24d" }], "p");
-    expect(filaments[0]).toMatchObject({ tray: null, extruder: 2, colourName: "Green" });
+  it("does not put a part on a box whose nozzle already prints another kind: it gets a loose box on the nozzle printing its kind", () => {
+    const only = printer({ trays: [{ tray: 0, label: "AMS 1 · 1", type: "PLA", profileName: null, colourId: null, colourHex: "#E5383B", extruder: 0 }, { tray: 1, label: "AMS 1 · 2", type: "PETG", profileName: null, colourId: null, colourHex: "#2B2B2B", extruder: 0 }] });
+    const { filaments, base } = startPalette(only, undefined, [{ id: "a", material: "PLA", colourName: "Red", colourHex: "#e5383b" }, { id: "b", material: "PETG", colourName: "Black", colourHex: "#2b2b2b" }], "PLA", "p");
+    // Both spools feed the right nozzle: PETG cannot join PLA there, so its part gets a loose box (after the 4 places) with no nozzle.
+    expect(base.a).toBe(1);
+    expect(base.b).toBe(5);
+    expect(filaments[4]).toMatchObject({ material: "PETG", tray: null, extruder: null });
   });
 
+  it("gives a U1 one box per toolhead, empty where nothing is loaded, in toolhead order", () => {
+    const { filaments, base } = startPalette(u1, undefined, [{ id: "a", colourName: "Green", colourHex: "#37b24d" }], "PLA", "p");
+    expect(filaments).toHaveLength(4);
+    expect(filaments.map((f) => [f.tray, f.extruder, isEmptyBox(f)])).toEqual([
+      [null, 0, false],
+      [null, null, true],
+      [null, 2, false],
+      [null, null, true],
+    ]);
+    expect(base).toEqual({ a: 3 });
+  });
+
+  it("gives a P2S its AMS slots, empty ones included, and holds only one box on a printer that holds one filament", () => {
+    const four = printer({ look: p2s.look, trays: [0, 1, 2, 3].map((i) => ({ tray: i, label: `AMS 1 · ${i + 1}`, type: i === 0 ? "PLA" : null, profileName: null, colourId: null, colourHex: i === 0 ? "#E5383B" : null, extruder: 0 })) });
+    expect(startPalette(four, undefined, [red], "PLA", "p").filaments.map(isEmptyBox)).toEqual([false, true, true, true]);
+    const single = printer({ look: { base: "bambu-p2", extruders: 1, ams: false, spools: 0 }, trays: [] });
+    const one = startPalette(single, undefined, [red, { id: "z", colourName: "Blue", colourHex: "#3b7dd8" }], "PLA", "p");
+    expect(one.filaments).toHaveLength(1);
+    expect(one.base).toEqual({ b: 1, z: 1 });
+  });
+
+  it("stops adding loose boxes at 10", () => {
+    const parts = ["PLA", "PETG", "TPU", "ABS", "ASA", "PA", "PC", "PVA", "HIPS", "PP", "PET"].map((material, i) => ({ id: `p${i}`, material, colourName: "Red", colourHex: "#e5383b" }));
+    const { filaments } = startPalette(u1, undefined, parts, "PLA", "p");
+    expect(filaments.length).toBeLessThanOrEqual(10);
+  });
+
+  it("reopens a saved plate with its boxes first, then loaded places it does not print from", () => {
+    const saved = [{ ...spoolsOf(h2c).length ? startPalette(h2c, undefined, [red], "PLA", "p").filaments[0]! : emptyBox() }];
+    const again = reopenPalette(saved, h2c);
+    expect(again[0]).toBe(saved[0]);
+    expect(again.map((f) => f.tray)).toEqual([0, 1, 4, 5, null, 254]);
+    expect(reopenPalette([emptyBox()], u1)).toHaveLength(4);
+  });
+});
+
+describe("base slots", () => {
   it("adds a slot for a spool new to the plate, and reuses one it has", () => {
-    const start = startFilaments(h2c, "PLA", [{ id: "a", colourName: "Red", colourHex: "#e5383b" }], "p").filaments;
+    const start = [startPalette(h2c, undefined, [{ id: "a", colourName: "Red", colourHex: "#e5383b" }], "PLA", "p").filaments[0]!];
     const [white, red] = [spoolsOf(h2c)[1]!, spoolsOf(h2c)[0]!];
     expect(withSpool(start, h2c, red, "PLA").slot).toBe(1);
     const added = withSpool(start, h2c, white, "PLA");
@@ -118,7 +169,7 @@ describe("base slots", () => {
     expect(added.filaments.map((f) => f.colourName)).toEqual(["Red", "White"]);
   });
 
-  it("on one nozzle, ties the plate to a spool near its colour, never a far one", () => {
+  it("on one filament, ties the plate to a spool near its colour, never a far one", () => {
     expect(startOneFilament(p2s, "PLA", "Red", "#e5383b", "Generic PLA @BBL H2C")).toMatchObject({ tray: 0, profile: "Generic PLA @BBL H2C" });
     expect(startOneFilament(p2s, "PLA", "Blue", "#3b7dd8", "p")).toMatchObject({ tray: null, colourName: "Blue" });
   });
@@ -166,6 +217,12 @@ describe("saving the slots", () => {
     expect(packed.paints.b!.colour).toEqual({ base: 2, slots: {} });
   });
 
+  it("never saves an empty box, even when a part points at one", () => {
+    const packed = packFilaments([emptyBox(), f("B")], { a: { enforce: [], block: [], colour: { base: 2, slots: { "1": [3] } } } }, true);
+    expect(packed.filaments.map((x) => x.colourName)).toEqual(["B"]);
+    expect(packFilaments([emptyBox(), f("B")], {}, false).filaments.map((x) => x.colourName)).toEqual(["B"]);
+  });
+
   it("on a printer without colour, saves the first filament and no colour paint", () => {
     const packed = packFilaments(list, { a: { enforce: [2], block: [3], colour: { base: 2, slots: { "3": [1] } } } }, false);
     expect(packed.filaments.map((x) => x.colourName)).toEqual(["A"]);
@@ -207,25 +264,30 @@ describe("several kinds of filament on one plate", () => {
     expect(groupForPlates(parts, false, 1)).toHaveLength(2);
   });
 
-  it("warns, without stopping it, when two kinds share a nozzle", () => {
+  it("blocks a spool that puts two kinds on one nozzle, on a one-nozzle printer too", () => {
     const spools = spoolsOf(h2c);
     const petg = spools.find((s) => s.tray === 5)!;
     const redOnRight = withSpool([], h2c, spools.find((s) => s.tray === 0)!, "PLA").filaments;
     expect(spoolClash(redOnRight, petg, nozzle)).toBeNull();
     const blueOnLeft = withSpool([], h2c, spools.find((s) => s.tray === 4)!, "PLA").filaments;
-    expect(spoolClash(blueOnLeft, petg, nozzle)).toMatch(/^PLA and PETG share the left nozzle\. /);
+    expect(spoolClash(blueOnLeft, petg, nozzle)).toBe("PETG can't share the left nozzle with PLA: one kind per nozzle.");
+    expect(spoolClash(redOnRight, { ...petg, extruder: 0 }, nozzle, true)).toBe("PETG can't share the nozzle with PLA: one kind per nozzle.");
+    expect(boxBlock([emptyBox()], [], 1, false)).toBe("Pick a filament for this box first.");
+    expect(boxBlock([...blueOnLeft, { ...blueOnLeft[0]!, material: "PETG" }], [1], 2, false)).toMatch(/^PETG can't share nozzle 2 with PLA/);
+    expect(boxBlock([...redOnRight, { ...redOnRight[0]!, extruder: 1 }], [1], 2, false)).toBeNull();
     expect(materialOfSpool(petg)).toBe("PETG");
   });
 
   it("starts a mixed plate on spools that keep each nozzle to one kind", () => {
-    const { filaments, base } = startFilaments(h2c, "PLA", [
+    const { filaments, base } = startPalette(h2c, undefined, [
       { id: "a", material: "PLA", colourName: "Blue", colourHex: "#3070E0" },
       { id: "b", material: "PETG", colourName: "Black", colourHex: "#2B2B2B" },
-    ], "");
+    ], "PLA", "");
     // Blue PLA is on the left, where the PETG is too: PETG gets its own slot, the blue part waits on a clash-free spool.
     expect(filaments.map((f) => f.material)).toContain("PETG");
     const sides = new Map<number, Set<string>>();
-    for (const f of filaments) if (f.extruder != null) sides.set(f.extruder, (sides.get(f.extruder) ?? new Set()).add(f.material));
+    // Only the boxes the parts use have to keep a nozzle to one kind.
+    for (const f of filaments.filter((_, i) => Object.values(base).includes(i + 1))) if (f.extruder != null) sides.set(f.extruder, (sides.get(f.extruder) ?? new Set()).add(f.material));
     for (const kinds of sides.values()) expect(kinds.size).toBe(1);
     expect(Object.keys(base)).toEqual(["a", "b"]);
   });

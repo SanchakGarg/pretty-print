@@ -1,6 +1,7 @@
 import type { PlateFilament, PrinterView, SendInput } from "@shared/api";
-import { mm, nozzleBlock, nozzleChoices, placeOf, plateSize, reachProblem, sizeProblem, type FilamentSource, type NozzleChoice, type PlateNeeds } from "@shared/nozzles";
+import { mm, nozzleBlock, nozzleChoices, nozzleLabel, placeOf, plateSize, reachProblem, sizeProblem, type FilamentSource, type NozzleChoice, type PlateNeeds } from "@shared/nozzles";
 import type { AmsTray, HotendReading, PrinterState } from "@shared/printer-state";
+import { clashWords, kindClash } from "@shared/plate-filaments";
 import { bestTray, colourDistance, family, sameFamily, trayWarning } from "@shared/tray-match";
 
 /*
@@ -290,22 +291,89 @@ export function startHotend(options: readonly HotendOption[], line: Pick<Filamen
 /** The filament moves to the other side from the one it was sliced for: the plate is sliced again first. */
 export const movesSide = (line: Pick<FilamentLine, "filament">, option: Pick<HotendOption, "side"> | undefined) => Boolean(option && line.filament.extruder != null && option.side !== line.filament.extruder);
 
+/* ---------- what a box can be sent to ---------- */
+
+/** One loaded spool or toolhead a plate's filament can be mapped to in the send dialog. */
+export type SendSource = {
+  /** Stable key: "tray-3", "head-1". */
+  key: string;
+  /** The AMS tray (ams_mapping index); null on a toolchanger. */
+  tray: number | null;
+  /** The toolhead it is loaded on (0 is T1); null on a Bambu. */
+  toolhead: number | null;
+  /** The nozzle it feeds (H2: 0 right, 1 left); null on a one-nozzle printer. */
+  feeds: number | null;
+  type: string | null;
+  colour: string | null;
+  /** "AMS 1 · slot 3", "External spool"; empty for a toolhead. */
+  place: string;
+  name: string | null;
+};
+
+/** Every loaded spool or toolhead of a printer that a box can be mapped to, in nozzle order (empty ones left out). */
+export function sourcesFor(printer: Pick<PrinterView, "look" | "link">, live: PrinterState | null | undefined): SendSource[] {
+  const choices = nozzleChoices(printer, live);
+  const many = choices.length >= 2;
+  return choices.flatMap((c) =>
+    c.sources
+      .filter((s) => s.loaded)
+      .map((s): SendSource => ({ key: s.key, tray: s.tray, toolhead: printer.link === "bambu" ? null : c.index, feeds: many || printer.link !== "bambu" ? c.index : null, type: s.type, colour: s.colour, place: s.place, name: s.name })),
+  );
+}
+
+/** The source a line prints from by default: its tray, else the toolhead it feeds. */
+export function defaultSource(line: Pick<FilamentLine, "tray" | "feeds">, sources: readonly SendSource[]): SendSource | undefined {
+  if (line.tray != null) return sources.find((s) => s.tray === line.tray);
+  return line.feeds != null ? sources.find((s) => s.tray == null && s.toolhead === line.feeds) : undefined;
+}
+
 /**
- * What goes to the server for a send: slot 1's tray as `amsTray` (so a one-filament plate sends as it always
- * has), the plate's own nozzle, and on an H2C every filament's tray, side and hotend in slot order. A plate of
- * several filaments elsewhere sends its trays and nozzles as the builder saved them.
+ * Why a box cannot be mapped to this source, or null when it can: it holds another kind than the box, or it
+ * would put two kinds on one nozzle with the other boxes' choices. `chosen` is by slot (from 1).
+ */
+export function sourceBlock(line: Pick<FilamentLine, "slot" | "filament">, source: SendSource, chosen: Record<number, SendSource | undefined>, lines: readonly Pick<FilamentLine, "slot" | "filament">[], singleNozzle: boolean): string | null {
+  const material = line.filament.material;
+  if (source.type && !sameFamily(source.type, material)) return `Holds ${familyWords(source.type)}; this colour is ${familyWords(material)}.`;
+  const others = lines.filter((l) => l.slot !== line.slot && chosen[l.slot]);
+  const list = [...others.map((l) => l.filament), line.filament];
+  const clash = kindClash(list, [...others.map((l) => chosen[l.slot]!.toolhead ?? chosen[l.slot]!.feeds), source.toolhead ?? source.feeds], singleNozzle);
+  if (!clash) return null;
+  const where = singleNozzle ? "the nozzle" : source.toolhead != null ? `T${clash.extruder + 1}` : `the ${nozzleLabel({ link: "bambu" }, clash.extruder, 2).toLowerCase()}`;
+  return clashWords(clash, where);
+}
+
+/** The groups of boxes (two or more, by slot) mapped to one and the same source. */
+export function linkedSlots(chosen: Record<number, SendSource | undefined>): number[][] {
+  const groups = new Map<string, number[]>();
+  for (const [slot, source] of Object.entries(chosen)) if (source) groups.set(source.key, [...(groups.get(source.key) ?? []), Number(slot)]);
+  return [...groups.values()].filter((g) => g.length >= 2).map((g) => g.sort((a, b) => a - b)).sort((a, b) => a[0]! - b[0]!);
+}
+
+/**
+ * What goes to the server for a send: always one entry per filament in `filaments`, in slot order, and slot 1's
+ * tray as `amsTray`.
+ *   H2C (hotends given)    {tray, extruder: the side, hotend}
+ *   U1 (a toolhead)        {tray: null, extruder: the toolhead, hotend: null}
+ *   AMS, one nozzle        {tray, extruder: the nozzle it feeds (0), hotend: null}
+ * `chosen`: the source picked for each slot (by slot, from 1); a line without one prints from its own tray
+ * or toolhead. The plate's own nozzle goes as `extruder` (the first filament's side on an H2C).
  */
 export function sendInputFor(
   lines: readonly FilamentLine[],
   checks: Omit<SendInput, "amsTray" | "extruder" | "filaments">,
   plateExtruder: number | null | undefined,
   hotends?: ReadonlyArray<{ side: number; hotend: number | null } | null>,
+  chosen: Record<number, SendSource | undefined> = {},
 ): SendInput {
-  const out: SendInput = { amsTray: lines[0]?.tray ?? null, ...checks };
-  if (hotends && hotends.length === lines.length && hotends.every(Boolean)) {
-    const picked = hotends as Array<{ side: number; hotend: number | null }>;
-    return { ...out, extruder: picked[0]!.side, filaments: lines.map((l, i) => ({ tray: l.tray, extruder: picked[i]!.side, hotend: picked[i]!.hotend })) };
-  }
-  const own = plateExtruder === undefined ? out : { ...out, extruder: plateExtruder };
-  return lines.length > 1 ? { ...own, filaments: lines.map((l) => ({ tray: l.tray, extruder: l.filament.extruder, hotend: l.filament.hotend ?? null })) } : own;
+  const picks = hotends && hotends.length === lines.length && hotends.every(Boolean) ? (hotends as Array<{ side: number; hotend: number | null }>) : null;
+  const filaments = lines.map((l, i) => {
+    const source = chosen[l.slot];
+    const tray = source ? source.tray : l.tray;
+    const pick = picks?.[i];
+    const extruder = pick ? pick.side : (source?.toolhead ?? source?.feeds ?? l.feeds ?? l.filament.extruder ?? (tray != null ? 0 : null));
+    return { tray, extruder, hotend: pick ? pick.hotend : tray != null ? (l.filament.hotend ?? null) : null };
+  });
+  const out: SendInput = { amsTray: filaments[0]?.tray ?? null, ...checks, filaments };
+  if (picks) return { ...out, extruder: picks[0]!.side };
+  return plateExtruder === undefined ? out : { ...out, extruder: plateExtruder };
 }
