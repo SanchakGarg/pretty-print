@@ -1,7 +1,7 @@
-import { boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, real, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 // Relative, not "@shared/": drizzle-kit loads this file without the app's aliases.
-import type { PartPaint, PlateFilament, SendInput } from "../../shared/api";
+import type { PartPaint, PartPieces, PlateFilament, SendInput } from "../../shared/api";
 import type { PrinterBed } from "../../shared/geometry/printers";
 import type { RunFilament, RunStatus } from "../../shared/history";
 import type { PrinterLook } from "../../shared/printer-look";
@@ -166,6 +166,14 @@ export const jobParts = pgTable(
     modelName: text("model_name").notNull(),
     modelBytes: integer("model_bytes").notNull(),
     modelFormat: text("model_format", { enum: ["stl", "3mf"] }).notNull(),
+    /** The STEP file it was converted from ("models/<uuid>.step"), kept to download. Null when the model was uploaded as it is. */
+    sourcePath: text("source_path"),
+    /** The model's separate pieces, worked out once. Null until then. */
+    pieces: jsonb("pieces").$type<PartPieces>(),
+    /** Set while the part is not in use: a whole split into pieces, or pieces joined back. Hidden everywhere but its own files. */
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
+    /** A piece: the whole part it was split from. */
+    splitFrom: uuid("split_from").references((): AnyPgColumn => jobParts.id),
     size: jsonb("size").$type<Size3>(),
     /** Weight of one copy. */
     grams: real("grams"),
@@ -186,7 +194,7 @@ export const jobParts = pgTable(
     rejectReason: text("reject_reason"),
     createdAt: created(),
   },
-  (t) => [uniqueIndex("job_parts_job_n").on(t.jobId, t.n)],
+  (t) => [uniqueIndex("job_parts_job_n").on(t.jobId, t.n), index("job_parts_split_from").on(t.splitFrom)],
 );
 
 export const plateStatus = pgEnum("plate_status", PLATE_STATUSES);

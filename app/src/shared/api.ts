@@ -59,7 +59,27 @@ export type RoleInput = { role: Role };
 /* ---------- uploads ---------- */
 
 /** A file on the models volume, not yet part of a job. */
-export type Upload = { id: string; path: string; name: string; bytes: number; format: ModelFormat };
+export type Upload = {
+  id: string;
+  /** The model to draw and slice: "models/<uuid>.stl" or ".3mf". A STEP file is stored converted to a 3MF here. */
+  path: string;
+  name: string;
+  bytes: number;
+  format: ModelFormat;
+  /** The STEP file as uploaded ("models/<uuid>.step", same uuid as `path`), when `path` was made from one. */
+  source?: string | null;
+};
+/** One separate body of a model file (a STEP solid, a 3MF object, a loose shell of an STL). */
+export type Piece = { name: string; size: Size3; triangles: number };
+/** A part's pieces, in file order. `more`: pieces past the ones listed (too many to split). */
+export type PartPieces = { pieces: Piece[]; more: number };
+/**
+ * Split to objects: the whole part is retired and each piece becomes a part of the same print.
+ * `whole` is the retired part (for undo); `plates` the saved plates that held it and now hold the pieces.
+ */
+export type SplitResult = { job: JobView; whole: PartView; pieces: PartView[]; plates: string[] };
+/** Undoing a split: the pieces are retired and the whole is back. */
+export type JoinResult = { job: JobView; whole: PartView; pieces: PartView[]; plates: string[] };
 export type WeighInput = { material?: string };
 export type Weighed = { grams: number | null; size: Size3 | null };
 
@@ -103,6 +123,8 @@ export type PartView = {
   modelUrl: string;
   /** Binary STL in the triangle order plates paint by. Needs the slicer. */
   meshUrl: string;
+  /** The STEP file it was uploaded as, to download; null when the model itself was uploaded. */
+  sourceUrl: string | null;
   counts: Counts;
   /** One entry per copy: printed first, then printing, planned, waiting. */
   copies: CopyView[];

@@ -38,6 +38,7 @@ function part(jobCode: string, n: number, c: Copies = {}, o: Partial<PartView> =
     pictureUrl: null,
     modelUrl: "",
     meshUrl: "",
+    sourceUrl: null,
     counts,
     copies,
     plates: [],

@@ -162,6 +162,13 @@
       "when": 1798290341898,
       "tag": "0022_thin_miss_america",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798299678573,
+      "tag": "0023_old_reaper",
+      "breakpoints": true
     }
   ]
 }

@@ -27,10 +27,11 @@ export const PAGE_SIZE = 50;
 /** Changes whenever the picture does, so browsers can cache it for good. */
 export const versionOf = (picturePath: string) => picturePath.replace(/^.*-|\.png$/g, "");
 
-export const partUrls = (part: Pick<JobPart, "id" | "thumbPath">) => ({
+export const partUrls = (part: Pick<JobPart, "id" | "thumbPath" | "sourcePath">) => ({
   pictureUrl: part.thumbPath ? `/api/parts/${part.id}/picture?v=${versionOf(part.thumbPath)}` : null,
   modelUrl: `/api/parts/${part.id}/model`,
   meshUrl: `/api/parts/${part.id}/mesh`,
+  sourceUrl: part.sourcePath ? `/api/parts/${part.id}/source` : null,
 });
 
 export const personOf = (u: Pick<User, "id" | "code" | "name" | "avatarSeed">): Person => ({ id: u.id, code: u.code, name: u.name, avatar: u.avatarSeed ?? u.id });

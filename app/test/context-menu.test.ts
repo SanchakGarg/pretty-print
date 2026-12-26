@@ -210,6 +210,7 @@ function part(jobCode: string, n: number, c: { printed?: number; planned?: numbe
     pictureUrl: null,
     modelUrl: "",
     meshUrl: "",
+    sourceUrl: null,
     counts: { printed: c.printed ?? 0, printing: 0, planned: c.planned ?? 0, waiting: c.waiting ?? 0, total: copies.length },
     copies,
     plates: [],
