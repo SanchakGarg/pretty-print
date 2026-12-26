@@ -13,24 +13,40 @@ import { colourOf, isFilamentId } from "@shared/filaments";
 import { family } from "@shared/tray-match";
 import { NO_COLOUR_SETTINGS, colourLabel, followedSpool, hexOfColourId, profileColourFor, settingsColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
-import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, SEAM_AND_COLOUR_DEFAULTS, type PrintSettings } from "@shared/print-settings";
+import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, IRONING_MODES, SEAM_AND_COLOUR_DEFAULTS, SUPPORT_STYLES, type PrintSettings } from "@shared/print-settings";
 
 import { NozzleHeads, headsOf } from "../plate/nozzle-heads";
 import { ColourSettings, SeamSettings } from "./colour-settings";
 import type { TowerBox } from "./prime-tower";
 import { pickable } from "./pickable";
-import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices } from "./choices";
+import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, parseProcess, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices } from "./choices";
 
 /** The Quality select's value while the settings differ from the profile's. Never stored. */
 const CUSTOM = "custom";
 
-const SUPPORTS: Array<{ value: PrintSettings["support"]; label: string; hint: string }> = [
-  { value: "off", label: "None", hint: "For prints that hold themselves up" },
-  { value: "tree", label: "Trees", hint: "Under overhangs, easy to snap off" },
-  { value: "auto", label: "Blocks", hint: "Under overhangs, sturdier" },
-  { value: "painted", label: "Painted", hint: "Only where you paint them on an object" },
-  { value: "painted-tree", label: "Painted trees", hint: "Tree supports only where you paint them" },
+/*
+ * Supports are one setting in the slicer (`support`), shown as two: where they go, and what kind they are.
+ */
+type SupportWhere = "off" | "everywhere" | "painted";
+type SupportKind = "normal" | "tree";
+const SUPPORT_WHERE: Array<{ value: SupportWhere; label: string; hint: string }> = [
+  { value: "off", label: "Off", hint: "For prints that hold themselves up" },
+  { value: "everywhere", label: "On everywhere", hint: "Under every overhang" },
+  { value: "painted", label: "Only where painted", hint: "Where you paint them on an object" },
 ];
+const SUPPORT_KINDS: Array<{ value: SupportKind; label: string; hint: string }> = [
+  { value: "tree", label: "Tree", hint: "Branches: easy to snap off, less plastic" },
+  { value: "normal", label: "Normal", hint: "Straight blocks: sturdier" },
+];
+const whereOf = (m: PrintSettings["support"]): SupportWhere => (m === "off" ? "off" : m === "painted" || m === "painted-tree" ? "painted" : "everywhere");
+const kindOf = (m: PrintSettings["support"]): SupportKind | null => (m === "off" ? null : m === "tree" || m === "painted-tree" ? "tree" : "normal");
+const supportOf = (where: SupportWhere, kind: SupportKind): PrintSettings["support"] =>
+  where === "off" ? "off" : where === "painted" ? (kind === "tree" ? "painted-tree" : "painted") : kind === "tree" ? "tree" : "auto";
+/** The support styles that go with a kind of support ("Default" goes with both). */
+const stylesFor = (kind: SupportKind) => SUPPORT_STYLES.filter((st) => st.tree === null || st.tree === (kind === "tree"));
+
+/** The slicers' own values where neither the plate nor its process profile says. */
+const FALLBACK = { supportStyle: "default", supportTopGap: 0.2, supportInterfaceLayers: 2, supportObjectGap: 0.35, ironing: "off" } as const;
 
 type Props = {
   options: PrintOptions;
@@ -236,6 +252,23 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
   const valueOf = (from: PrintSettings, k: keyof PrintSettings) => JSON.stringify(from[k] ?? (SEAM_AND_COLOUR_DEFAULTS as Partial<PrintSettings>)[k] ?? null);
   const edited = (...keys: Array<keyof PrintSettings>) => printer.processes.length > 0 && keys.some((k) => valueOf(s, k) !== valueOf(baseline, k));
   const scarf = s.scarf ?? SEAM_AND_COLOUR_DEFAULTS.scarf;
+  // A value the plate leaves out is the profile's own; with neither, the slicer's.
+  const own = <K extends keyof typeof FALLBACK>(k: K) => (s[k] ?? baseline[k] ?? FALLBACK[k]) as NonNullable<PrintSettings[K]>;
+  const profileHeight = baseline.layerHeight ?? Number(parseProcess(choices.processPreset)?.height ?? 0.2);
+  const layerHeight = s.layerHeight ?? profileHeight;
+  // Off remembers nothing in the slicer, so the kind picked last stays here while supports are off.
+  const [kindWhileOff, setKindWhileOff] = useState<SupportKind>("tree");
+  const where = whereOf(s.support);
+  const kind = kindOf(s.support) ?? kindWhileOff;
+  const styles = stylesFor(kind);
+  const style = styles.find((st) => st.value === own("supportStyle")) ?? styles[0]!;
+  const setSupport = (nextWhere: SupportWhere, nextKind: SupportKind) => {
+    if (nextWhere === "off") setKindWhileOff(kind);
+    // A style of the other kind would not fit: back to the slicer's pick.
+    const fits = stylesFor(nextKind).some((st) => st.value === own("supportStyle"));
+    setting({ support: supportOf(nextWhere, nextKind), ...(fits ? {} : { supportStyle: "default" as const }) });
+  };
+  const ironing = own("ironing");
 
   return (
     <div className="flex flex-col gap-4">
@@ -344,8 +377,26 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
           }
         />
         <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+          <NumberField
+            compact
+            label="Layer height (mm)"
+            value={layerHeight}
+            min={0.04}
+            max={0.6}
+            step={0.02}
+            decimals={2}
+            onChange={(n) => setting({ layerHeight: n })}
+            hint={Math.abs(layerHeight - profileHeight) > 0.001 ? `Profile: ${profileHeight.toFixed(2)} mm` : undefined}
+          />
           <NumberField compact label="Infill %" value={s.infillDensity} min={0} max={100} onChange={(infillDensity) => setting({ infillDensity })} />
-          <Select label="Supports" value={s.support} onChange={(support) => setting({ support })} options={SUPPORTS} />
+          <Select label="Supports" value={where} onChange={(w) => setSupport(w, kind)} options={SUPPORT_WHERE} />
+          <Select
+            label="Support type"
+            value={kind}
+            disabled={where === "off"}
+            onChange={(k) => (where === "off" ? setKindWhileOff(k) : setSupport(where, k))}
+            options={SUPPORT_KINDS}
+          />
         </div>
       </Section>
 
@@ -359,8 +410,8 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
             tone="strength"
             icon="layers"
             title="Walls & layers"
-            summary={`${s.wallLoops} wall${s.wallLoops === 1 ? "" : "s"} · ${labelOf(INFILL_PATTERNS, s.infillPattern)} infill · ${s.topShells} top, ${s.bottomShells} bottom`}
-            edited={edited("wallLoops", "infillPattern", "topShells", "bottomShells")}
+            summary={`${s.wallLoops} wall${s.wallLoops === 1 ? "" : "s"} · ${labelOf(INFILL_PATTERNS, s.infillPattern)} infill · ${s.topShells} top, ${s.bottomShells} bottom${ironing === "off" ? "" : " · ironed"}`}
+            edited={edited("wallLoops", "infillPattern", "topShells", "bottomShells", "ironing")}
             open={rows.isOpen("walls")}
             onToggle={() => rows.toggle("walls")}
           >
@@ -370,26 +421,58 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
               <NumberField compact label="Top layers" value={s.topShells} min={0} max={20} onChange={(topShells) => setting({ topShells })} />
               <NumberField compact label="Bottom layers" value={s.bottomShells} min={0} max={20} onChange={(bottomShells) => setting({ bottomShells })} />
             </div>
+            <Select label="Ironing" value={ironing} onChange={(v) => setting({ ironing: v })} options={[...IRONING_MODES]} hint={IRONING_MODES.find((m) => m.value === ironing)?.hint} />
           </Fold>
 
           <Fold
             tone="supports"
             icon="brush"
             title="Support details"
-            summary={s.support === "off" ? "Supports are off (Basics)" : `Overhangs past ${s.supportAngle}° · ${s.supportBuildPlateOnly ? "from the bed only" : "anywhere"}`}
-            edited={edited("supportAngle", "supportBuildPlateOnly")}
+            summary={
+              where === "off"
+                ? "Supports are off (Basics)"
+                : `${style.value === "default" ? `${kind === "tree" ? "Tree" : "Normal"}, default style` : style.label} · past ${s.supportAngle}° · ${s.supportBuildPlateOnly ? "from the bed only" : "anywhere"}`
+            }
+            edited={edited("supportAngle", "supportBuildPlateOnly", "supportStyle", "supportTopGap", "supportInterfaceLayers", "supportObjectGap")}
             open={rows.isOpen("supports")}
             onToggle={() => rows.toggle("supports")}
           >
-            <NumberField
-              compact
-              label="Support angle °"
-              value={s.supportAngle}
-              min={0}
-              max={90}
-              onChange={(supportAngle) => setting({ supportAngle })}
-              hint={s.support === "off" ? "Supports are off" : "Overhangs steeper than this get supports"}
-            />
+            {where === "off" && <p className="m-0 text-[0.8rem] leading-snug text-quiet">Supports are off. Turn them on in Basics; these apply then.</p>}
+            <Select label="Support style" value={style.value} onChange={(supportStyle) => setting({ supportStyle })} options={styles.map(({ value, label, hint }) => ({ value, label, hint }))} hint={style.hint} />
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4">
+              <NumberField compact label="Support angle °" value={s.supportAngle} min={0} max={90} onChange={(supportAngle) => setting({ supportAngle })} hint="Steeper overhangs get supports" />
+              <NumberField
+                compact
+                label="Interface layers"
+                value={own("supportInterfaceLayers")}
+                min={0}
+                max={10}
+                onChange={(supportInterfaceLayers) => setting({ supportInterfaceLayers })}
+                hint="Dense layers under the print"
+              />
+              <NumberField
+                compact
+                label="Top gap (mm)"
+                value={own("supportTopGap")}
+                min={0}
+                max={1}
+                step={0.02}
+                decimals={2}
+                onChange={(supportTopGap) => setting({ supportTopGap })}
+                hint="Bigger snaps off easier"
+              />
+              <NumberField
+                compact
+                label="Side gap (mm)"
+                value={own("supportObjectGap")}
+                min={0}
+                max={5}
+                step={0.05}
+                decimals={2}
+                onChange={(supportObjectGap) => setting({ supportObjectGap })}
+                hint="Space beside the walls"
+              />
+            </div>
             <Switch label="Supports only from the bed up" on={s.supportBuildPlateOnly} onChange={(supportBuildPlateOnly) => setting({ supportBuildPlateOnly })} />
           </Fold>
 

@@ -17,6 +17,24 @@ export const SUPPORT_MODES = [
   { value: "painted-tree", label: "Painted trees", hint: "Tree supports only where you painted enforcers." },
 ] as const;
 
+/** How supports are built. `tree`: goes with tree supports (Tree, Painted trees); false: with normal ones. "default" fits both. */
+export const SUPPORT_STYLES = [
+  { value: "default", label: "Default", hint: "The slicer's pick for the support type.", tree: null },
+  { value: "grid", label: "Grid", hint: "Normal supports: sturdy criss-cross walls.", tree: false },
+  { value: "snug", label: "Snug", hint: "Normal supports: hugs the model closely, uses less plastic.", tree: false },
+  { value: "tree_slim", label: "Tree, slim", hint: "Tree supports: thin branches, the least plastic.", tree: true },
+  { value: "tree_strong", label: "Tree, strong", hint: "Tree supports: thicker branches that hold up better.", tree: true },
+  { value: "tree_hybrid", label: "Tree, hybrid", hint: "Tree supports: trees on overhangs, a grid under flat areas.", tree: true },
+  { value: "organic", label: "Organic", hint: "Tree supports: curvy branches that touch the model in few places.", tree: true },
+] as const;
+
+export const IRONING_MODES = [
+  { value: "off", label: "Off", hint: "No ironing.", slicer: "no ironing" },
+  { value: "top", label: "Top surfaces", hint: "Smooths every top surface.", slicer: "top" },
+  { value: "topmost", label: "Topmost only", hint: "Smooths only the highest surface.", slicer: "topmost" },
+  { value: "all", label: "All solid layers", hint: "Smooths every solid layer. Slow.", slicer: "solid" },
+] as const;
+
 export const INFILL_PATTERNS = [
   { value: "grid", label: "Grid" },
   { value: "gyroid", label: "Gyroid" },
@@ -89,6 +107,19 @@ export const PrintSettingsSchema = z.object({
   /** How many steps the ramp climbs in. */
   scarfSteps: z.number().int().min(1).max(100).optional(),
   scarfInnerWalls: z.boolean().optional(),
+  /*
+   * Supports and finish. Missing: the process preset's own value.
+   */
+  supportStyle: z.enum(values(SUPPORT_STYLES)).optional(),
+  /** Gap between a support's top and the model, mm (support_top_z_distance). */
+  supportTopGap: z.number().min(0).max(1).optional(),
+  /** Dense layers at the top of the support (support_interface_top_layers). */
+  supportInterfaceLayers: z.number().int().min(0).max(10).optional(),
+  /** Gap between supports and the model's sides, mm (support_object_xy_distance). */
+  supportObjectGap: z.number().min(0).max(5).optional(),
+  /** Layer height, mm. The first layer has its own setting and is left alone. */
+  layerHeight: z.number().min(0.04).max(0.6).optional(),
+  ironing: z.enum(values(IRONING_MODES)).optional(),
   /** Several colours: a tower beside the print that cleans the nozzle at each change. */
   primeTower: z.boolean().optional(),
   primeTowerWidth: z.number().min(5).max(100).optional(),
@@ -160,6 +191,12 @@ function extraOverrides(s: PrintSettings): Record<string, string> {
   put("seam_slope_min_length", s.scarfLength);
   put("seam_slope_steps", s.scarfSteps);
   put("seam_slope_inner_walls", s.scarfInnerWalls);
+  put("support_style", s.supportStyle);
+  put("support_top_z_distance", s.supportTopGap === undefined ? undefined : round(s.supportTopGap));
+  put("support_interface_top_layers", s.supportInterfaceLayers);
+  put("support_object_xy_distance", s.supportObjectGap === undefined ? undefined : round(s.supportObjectGap));
+  put("layer_height", s.layerHeight === undefined ? undefined : round(s.layerHeight));
+  put("ironing_type", IRONING_MODES.find((m) => m.value === s.ironing)?.slicer);
   put("enable_prime_tower", s.primeTower);
   put("prime_tower_width", s.primeTowerWidth);
   put("prime_tower_brim_width", s.primeTowerBrim);
@@ -249,6 +286,17 @@ export function settingsFromPreset(raw: Record<string, unknown>, base: PrintSett
   if (length !== null) out.scarfLength = Math.min(100, Math.max(0, length));
   out.scarfSteps = toInt(raw.seam_slope_steps, 1, 100) ?? out.scarfSteps;
   out.scarfInnerWalls = flag(raw.seam_slope_inner_walls) ?? out.scarfInnerWalls;
+  const style = String(first(raw.support_style) ?? "");
+  if (SUPPORT_STYLES.some((m) => m.value === style)) out.supportStyle = style as PrintSettings["supportStyle"];
+  const topGap = toNumber(raw.support_top_z_distance);
+  if (topGap !== null) out.supportTopGap = Math.min(1, Math.max(0, topGap));
+  out.supportInterfaceLayers = toInt(raw.support_interface_top_layers, 0, 10) ?? out.supportInterfaceLayers;
+  const sideGap = toNumber(raw.support_object_xy_distance);
+  if (sideGap !== null) out.supportObjectGap = Math.min(5, Math.max(0, sideGap));
+  const height = toNumber(raw.layer_height);
+  if (height !== null && height >= 0.04) out.layerHeight = Math.min(0.6, height);
+  const ironing = IRONING_MODES.find((m) => m.slicer === String(first(raw.ironing_type) ?? ""));
+  if (ironing) out.ironing = ironing.value;
   out.primeTower = flag(raw.enable_prime_tower) ?? out.primeTower;
   const tower = toNumber(raw.prime_tower_width);
   if (tower !== null && tower >= 5) out.primeTowerWidth = Math.min(100, tower);

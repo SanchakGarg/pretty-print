@@ -27,3 +27,30 @@ describe("settingsFromPreset", () => {
     expect(toBambuOverrides({ ...DEFAULT_SETTINGS, support: "painted-tree" })).toMatchObject({ enable_support: "1", support_type: "tree(manual)" });
   });
 });
+
+describe("supports and finish settings", () => {
+  const full: PrintSettings = { ...DEFAULT_SETTINGS, supportStyle: "tree_hybrid", supportTopGap: 0.15, supportInterfaceLayers: 3, supportObjectGap: 0.4, layerHeight: 0.12, ironing: "all" };
+
+  it("maps onto the slicer's keys and values", () => {
+    const o = toBambuOverrides(full);
+    expect(o).toMatchObject({ support_style: "tree_hybrid", support_top_z_distance: "0.15", support_interface_top_layers: "3", support_object_xy_distance: "0.4", layer_height: "0.12", ironing_type: "solid" });
+    expect(o.initial_layer_print_height).toBeUndefined();
+  });
+
+  it("leaves what is missing to the preset", () => {
+    const o = toBambuOverrides(DEFAULT_SETTINGS);
+    for (const key of ["support_style", "support_top_z_distance", "support_interface_top_layers", "support_object_xy_distance", "layer_height", "ironing_type"]) expect(o[key]).toBeUndefined();
+  });
+
+  it("names every ironing mode as the slicer does", () => {
+    const names = (["off", "top", "topmost", "all"] as const).map((ironing) => toBambuOverrides({ ...DEFAULT_SETTINGS, ironing }).ironing_type);
+    expect(names).toEqual(["no ironing", "top", "topmost", "solid"]);
+  });
+
+  it("reads them back from a preset", () => {
+    const s = settingsFromPreset({ support_style: ["snug"], support_top_z_distance: "0.2", support_interface_top_layers: "2", support_object_xy_distance: "0.35", layer_height: "0.2", ironing_type: "topmost" });
+    expect(s).toMatchObject({ supportStyle: "snug", supportTopGap: 0.2, supportInterfaceLayers: 2, supportObjectGap: 0.35, layerHeight: 0.2, ironing: "topmost" });
+    expect(settingsFromPreset({ ironing_type: "no ironing" }).ironing).toBe("off");
+    expect(settingsFromPreset({ support_style: "bogus" }).supportStyle).toBeUndefined();
+  });
+});
