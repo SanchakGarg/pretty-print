@@ -12,10 +12,11 @@ import { bestFilament, profilesOf, type Printer } from "./choices";
  * list of filament slots the plate prints with (slot 1 first), and each
  * part's base slot. Pure, so it can be tested without a printer.
  *
- * A printer with one nozzle prints one filament per plate: the spool picked
- * is the plate's one filament. One with several nozzles or toolheads (an
- * H2C, a U1) prints several on one plate: each part starts in the loaded
- * spool nearest the colour it asked for, and colour can be painted on it.
+ * A printer that holds one filament prints one per plate. One that holds
+ * several (an AMS, or several nozzles or toolheads) starts a plate with a box
+ * per filament it holds, filled from what is loaded there: each part starts
+ * in the box nearest the colour it asked for, and colour can be painted on
+ * it, one kind of filament per nozzle.
  */
 
 /** One loaded spool, AMS tray or toolhead filament, as the colour strip shows it. */
@@ -217,7 +218,6 @@ export function startPalette(printer: Printer, view: PrinterView | undefined, pa
     return { filaments: [one], base: Object.fromEntries(parts.map((p) => [p.id, 1])) };
   }
   const single = singleNozzleOf(printer, view);
-  const spools = spoolsOf(printer);
   let filaments = placesOf(printer, view).map((p) => p.box);
   const base: Record<string, number> = {};
   const used = new Set<number>();
@@ -225,30 +225,50 @@ export function startPalette(printer: Printer, view: PrinterView | undefined, pa
   const loadedOf = (m: string) => filaments.filter((f) => !isEmptyBox(f) && family(f.material) === family(m)).length;
   const ordered = [...all].sort((a, b) => loadedOf(a.material) - loadedOf(b.material) || Number(b.material === material) - Number(a.material === material));
   for (const part of ordered) {
-    let best: { slot: number; d: number } | null = null;
-    filaments.forEach((f, i) => {
-      if (isEmptyBox(f) || family(f.material) !== family(part.material)) return;
-      const inUse = [...new Set([...used, i + 1])];
-      if (kindClash(inUse.map((s) => filaments[s - 1]!), inUse.map((s) => filaments[s - 1]!.extruder), single)) return;
-      const d = colourDistance(f.colourHex, part.colourHex);
-      if (!best || d < best.d) best = { slot: i + 1, d };
-    });
-    let slot = (best as { slot: number } | null)?.slot ?? 0;
-    if (!slot && filaments.length < MAX_SLOTS) {
-      // Tied to no spool: the nozzle already printing this kind, else one a spool of it is loaded on (unless that mixes kinds), else none.
-      const inUse = [...used].map((x) => filaments[x - 1]!);
-      const wanted = [...inUse.filter((f) => family(f.material) === family(part.material)).map((f) => f.extruder), nearestSpool(spools, part.material, part.colourHex)?.extruder];
-      const fits = (e: number | null | undefined) => e != null && !kindClash([...inUse, { material: part.material }], [...inUse.map((f) => f.extruder), e], single);
-      const extruder = single ? null : (wanted.find(fits) ?? null);
-      const own = part.material === material && profile ? profile : bestFilament(printer, part.material, colourOf(part.material, part.colourName)?.id ?? null) || profile;
-      filaments = [...filaments, { ...looseFilament(part.material, part.colourName, part.colourHex, own), extruder }];
-      slot = filaments.length;
-    }
-    if (!slot) slot = filaments.findIndex((f) => !isEmptyBox(f) && family(f.material) === family(part.material)) + 1 || 1;
-    used.add(slot);
-    base[part.id] = slot;
+    const own = part.material === material && profile ? profile : bestFilament(printer, part.material, colourOf(part.material, part.colourName)?.id ?? null) || profile;
+    const got = boxForPart(printer, filaments, used, part, single, own);
+    filaments = got.filaments;
+    used.add(got.slot);
+    base[part.id] = got.slot;
   }
   return { filaments, base: Object.fromEntries(parts.map((p) => [p.id, base[p.id] ?? 1])) };
+}
+
+/**
+ * The nozzle a box tied to no spool prints with, for the kind rule: the one already printing its kind among
+ * the boxes in use, else the one a spool of it is loaded on (unless that mixes kinds there), else none. None on
+ * a one-nozzle printer.
+ */
+export function looseExtruder(inUse: readonly PlateFilament[], material: string, colourHex: string, spools: readonly Spool[], single: boolean): number | null {
+  if (single) return null;
+  const wanted = [...inUse.filter((f) => family(f.material) === family(material)).map((f) => f.extruder), nearestSpool(spools, material, colourHex)?.extruder];
+  const fits = (e: number | null | undefined) => e != null && !kindClash([...inUse, { material }], [...inUse.map((f) => f.extruder), e], single);
+  return wanted.find(fits) ?? null;
+}
+
+/**
+ * The box a part takes: the nearest of its material that keeps one kind per nozzle with the boxes in use
+ * (`used`: slots from 1); failing that, a new box of its own colour with `profile`, tied to no spool, while
+ * there are fewer than 10; failing that, the first box of its material (or box 1).
+ */
+export function boxForPart(printer: Printer, filaments: readonly PlateFilament[], used: Iterable<number>, part: { material: string; colourName: string; colourHex: string }, single: boolean, profile: string): { filaments: PlateFilament[]; slot: number } {
+  const inUse = [...new Set(used)];
+  let best: { slot: number; d: number } | null = null;
+  filaments.forEach((f, i) => {
+    if (isEmptyBox(f) || family(f.material) !== family(part.material)) return;
+    const slots = [...new Set([...inUse, i + 1])].filter((s) => filaments[s - 1]);
+    if (kindClash(slots.map((s) => filaments[s - 1]!), slots.map((s) => filaments[s - 1]!.extruder), single)) return;
+    const d = colourDistance(f.colourHex, part.colourHex);
+    if (!best || d < best.d) best = { slot: i + 1, d };
+  });
+  const found = (best as { slot: number } | null)?.slot;
+  if (found) return { filaments: [...filaments], slot: found };
+  if (filaments.length < MAX_SLOTS) {
+    const boxes = inUse.map((s) => filaments[s - 1]).filter((f): f is PlateFilament => Boolean(f));
+    const extruder = looseExtruder(boxes, part.material, part.colourHex, spoolsOf(printer), single);
+    return { filaments: [...filaments, { ...looseFilament(part.material, part.colourName, part.colourHex, profile), extruder }], slot: filaments.length + 1 };
+  }
+  return { filaments: [...filaments], slot: filaments.findIndex((f) => !isEmptyBox(f) && family(f.material) === family(part.material)) + 1 || 1 };
 }
 
 /**
@@ -269,7 +289,15 @@ export function boxBlock(filaments: readonly PlateFilament[], used: readonly num
  * up to as many as the printer has places (or the saved count when that is more), at most 10.
  */
 export function reopenPalette(saved: readonly PlateFilament[], printer: Printer, view?: PrinterView): PlateFilament[] {
-  const referenced = (p: Place) => (p.tray !== null ? saved.some((f) => f.tray === p.tray) : p.toolhead !== null && saved.some((f) => f.tray === null && f.extruder === p.toolhead));
+  // A saved box tied to no tray (an older plate's) stands for the loaded spool of its kind and colour, once.
+  const claimed = new Set<number>();
+  const loose = (p: Place) => {
+    if (p.tray === null || isEmptyBox(p.box)) return false;
+    const i = saved.findIndex((f, k) => !claimed.has(k) && f.tray === null && !isEmptyBox(f) && family(f.material) === family(p.box.material) && colourDistance(f.colourHex, p.box.colourHex) <= NEAR && (f.extruder == null || f.extruder === p.box.extruder));
+    if (i >= 0) claimed.add(i);
+    return i >= 0;
+  };
+  const referenced = (p: Place) => (p.tray !== null ? saved.some((f) => f.tray === p.tray) || loose(p) : p.toolhead !== null && saved.some((f) => f.tray === null && f.extruder === p.toolhead));
   const places = placesOf(printer, view);
   const rest = places.filter((p) => !referenced(p)).map((p) => p.box);
   return [...saved, ...rest].slice(0, Math.min(MAX_SLOTS, Math.max(places.length, saved.length)));
@@ -350,9 +378,9 @@ export const slotColours = (filaments: readonly PlateFilament[]) => filaments.ma
 export const MIXED = "Mixed";
 
 /**
- * Parts sorted into plates: one per material and colour; or on a printer that paints colour (several nozzles
- * or toolheads) every part on one plate, as long as each kind of filament can have a nozzle of its own
- * (`kinds`: how many nozzles or toolheads), else one plate per material, keyed by the material alone.
+ * Parts sorted into plates: one per material and colour; or on a printer that holds several filaments (an AMS,
+ * or several nozzles or toolheads) every part on one plate, as long as each kind of filament can have a nozzle
+ * of its own (`kinds`: how many nozzles or toolheads), else one plate per material, keyed by the material alone.
  */
 export function groupForPlates<P extends { material: string; colourName: string }>(parts: readonly P[], merged: boolean, kinds = 1) {
   if (!merged) return groupByFilament(parts);

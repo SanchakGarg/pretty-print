@@ -157,6 +157,12 @@ describe("the starting boxes", () => {
     expect(again.map((f) => f.tray)).toEqual([0, 1, 4, 5, null, 254]);
     expect(reopenPalette([emptyBox()], u1)).toHaveLength(4);
   });
+
+  it("counts an older plate's box tied to no tray as the loaded spool of its kind and colour, so that spool is not shown twice", () => {
+    const saved: PlateFilament[] = [{ material: "PLA", colourName: "Red", colourHex: "#e5383b", profile: "p", spoolColourId: null, tray: null, extruder: 0 }];
+    const again = reopenPalette(saved, h2c);
+    expect(again.map((f) => f.tray)).toEqual([null, 1, 4, 5, null, 254]);
+  });
 });
 
 describe("base slots", () => {

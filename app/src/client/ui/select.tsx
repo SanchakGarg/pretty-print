@@ -10,6 +10,8 @@ import { PixelIcon } from "./pixel/icons";
 export type Option<T extends string = string> = {
   value: T;
   label: string;
+  /** What the closed box shows, when the label is too long for it. */
+  short?: string;
   hint?: string;
   /** A picture before the label: a swatch, an icon. */
   lead?: ReactNode;
@@ -65,6 +67,7 @@ export function Select<T extends string>({
   error,
   hint,
   size = "m",
+  title,
   className = "",
 }: {
   label: string;
@@ -78,7 +81,10 @@ export function Select<T extends string>({
   locked?: string | null;
   error?: string | null;
   hint?: ReactNode;
-  size?: "s" | "m";
+  /** xs: a small box for tight rows (a filament's profile under its box), its label hidden. */
+  size?: "xs" | "s" | "m";
+  /** The closed box's tooltip: the whole of a value it cuts short. */
+  title?: string;
   className?: string;
 }) {
   const id = useId();
@@ -90,7 +96,8 @@ export function Select<T extends string>({
         <Base.Trigger
           id={id}
           aria-invalid={Boolean(error) || undefined}
-          className={`${boxClass(Boolean(error), off)} flex ${size === "s" ? "h-9" : "h-10"} items-center gap-2 px-3 text-left ${off ? "" : "cursor-pointer"} data-[state=open]:[--px-d:4px] data-[state=open]:[--px-dc:var(--color-link)]`}
+          title={title}
+          className={`${boxClass(Boolean(error), off)} flex ${size === "xs" ? "h-8 gap-1 px-2 text-[0.78rem]! font-semibold [--px-b:1.5px]" : size === "s" ? "h-9 gap-2 px-3" : "h-10 gap-2 px-3"} items-center text-left ${off ? "" : "cursor-pointer"} data-[state=open]:[--px-d:4px] data-[state=open]:[--px-dc:var(--color-link)]`}
         >
           {locked ? (
             <span className="flex min-w-0 flex-1 items-center gap-2 text-faint">
@@ -100,8 +107,8 @@ export function Select<T extends string>({
           ) : (
             <>
               {chosen?.lead}
-              <span className={`min-w-0 flex-1 truncate ${chosen ? "" : "text-faint"}`}>{chosen?.label ?? placeholder}</span>
-              <PixelIcon name="down" size={12} className="text-quiet" />
+              <span className={`min-w-0 flex-1 truncate ${chosen ? "" : "text-faint"}`}>{chosen?.short ?? chosen?.label ?? placeholder}</span>
+              <PixelIcon name="down" size={size === "xs" ? 10 : 12} className="flex-none text-quiet" />
             </>
           )}
         </Base.Trigger>

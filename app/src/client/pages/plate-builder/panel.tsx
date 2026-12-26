@@ -5,21 +5,23 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { useHomes } from "@client/lib/home";
 import { Switch } from "@client/ui/checkbox";
 import { NumberField, TextArea } from "@client/ui/fields";
+import { FilamentSlots, Slot, SlotHeading } from "@client/ui/filament-slots";
 import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
-import { Select } from "@client/ui/select";
+import { Select, Swatch, type Option } from "@client/ui/select";
 import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
-import { colourOf, isFilamentId } from "@shared/filaments";
+import { colourOf, filamentById, isFilamentId, type Colour } from "@shared/filaments";
 import { family } from "@shared/tray-match";
-import { colourLabel, followedSpool } from "@shared/profile-colours";
+import { colourLabel, hexOfColourId } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
 import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, IRONING_MODES, SEAM_AND_COLOUR_DEFAULTS, SUPPORT_STYLES, type PrintSettings } from "@shared/print-settings";
 
 import { NozzleHeads, headsOf } from "../plate/nozzle-heads";
 import { ColourSettings, SeamSettings } from "./colour-settings";
+import { isEmptyBox } from "./filaments";
 import type { TowerBox } from "./prime-tower";
 import { pickable } from "./pickable";
-import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, parseProcess, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices } from "./choices";
+import { isCustom, mustPickFilament, nozzleSizesOf, nozzleWarning, onPrinter, parseProcess, presetSettings, profileLabel, profilesOf, qualityOf, settle, settleNozzle, withProfile, type Choices, type Printer } from "./choices";
 
 /** The Quality select's value while the settings differ from the profile's. Never stored. */
 const CUSTOM = "custom";
@@ -48,9 +50,25 @@ const stylesFor = (kind: SupportKind) => SUPPORT_STYLES.filter((st) => st.tree =
 /** The slicers' own values where neither the plate nor its process profile says. */
 const FALLBACK = { supportStyle: "default", supportTopGap: 0.2, supportInterfaceLayers: 2, supportObjectGap: 0.35, ironing: "off" } as const;
 
+/** The plate's filament boxes, as the panel shows and changes them. The builder owns the list. */
+export type Boxes = {
+  /** Box 1 first: the colours the plate is painted with. */
+  list: readonly PlateFilament[];
+  /** Where a box prints from, in words ("AMS 1 · 3", "T2"), or "" when it is tied to no spool. */
+  placeOf: (slot: number) => string;
+  /** Why a box can't take this material (two kinds on one nozzle), or null when it can. */
+  refuse: (slot: number, material: string) => string | null;
+  /** Another material's profile may be picked (not once the plate is with its printer). */
+  canSwitch: boolean;
+  onProfile: (slot: number, profile: string) => void;
+  onColour: (slot: number, colour: Colour) => void;
+  /** Adds an empty box; missing when no more fit (10, or a printer that holds one filament). */
+  onAdd?: () => void;
+};
+
 type Props = {
   options: PrintOptions;
-  /** The tab's material: it decides the filament profiles. */
+  /** Box 1's material (else the tab's): it decides the plate's own filament profile. */
   material: string;
   colourHex: string;
   /** The tab's colour, by name ("Red"): the plate prints in it, so a profile's settings for it are used. */
@@ -65,8 +83,8 @@ type Props = {
   reach?: number[] | null;
   choices: Choices;
   onChoose: (next: Choices) => void;
-  /** A profile of another material was picked: the plate (its first colour) prints in that material with it. */
-  onMaterial?: (material: string, profile: string) => void;
+  /** The filament boxes, under the printer. */
+  boxes: Boxes;
   /** The plate's colour slots, slot 1 first, when it prints in more than one: its several-colour settings show. */
   colourSlots?: readonly PlateFilament[];
   /** Where the prime tower stands (several colours, tower on). */
@@ -175,7 +193,7 @@ function Fold({ tone, icon, title, summary, edited, open, onToggle, children }: 
 const labelOf = (list: ReadonlyArray<{ value: string; label: string }>, value: string | undefined) => list.find((o) => o.value === value)?.label ?? value ?? "";
 
 /** How one plate prints: the printer and the basics in view, the fine-tuning in rows that say what they are set to. */
-export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, colourSlots, tower = null, onMaterial }: Props) {
+export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, boxes, colourSlots, tower = null }: Props) {
   const toast = useToast();
   const printer = options.find((p) => p.code === asGiven.printerCode) ?? options[0]!;
   // A value no select offers (another printer's profile, an old plate's) shows as the nearest one it does, never blank.
@@ -197,24 +215,6 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
   const set = (patch: Partial<Choices>) => onChoose({ ...choices, ...patch });
   const setting = (patch: Partial<PrintSettings>) => set({ settings: { ...choices.settings, ...patch } });
   const s = choices.settings;
-  const profiles = profilesOf(printer, material);
-  // The printer's profiles of the other materials plates print in: picking one switches the plate's material.
-  const otherProfiles = onMaterial ? printer.filaments.filter((p) => materialOfProfile(p.type) && materialOfProfile(p.type) !== material) : [];
-  const mustPick = mustPickFilament(printer);
-  const chosenProfile = profiles.find((p) => p.name === choices.filamentPreset);
-  // The colour settings follow the filament it really prints with: the spool loaded on the printer, unless picked by hand.
-  const trays = (printer.trays ?? []).filter((t) => t.type);
-  // On a printer with several nozzles or toolheads, the spool on the one picked.
-  const spool = chosenProfile ? followedSpool(trays, choices.extruder, chosenProfile.name, colourId) : null;
-  const filamentHint = !chosenProfile
-    ? mustPick
-      ? `The ${printer.name} can't tell what is loaded: pick the profile of the ${material} on it.`
-      : undefined
-    : spool
-      ? spool.colourId && spool.profileName === chosenProfile.name
-        ? `Matches the ${colourLabel(spool.colourId)} spool in ${spool.label}.`
-        : `Prints from the spool in ${spool.label}.`
-      : undefined;
   const sizes = nozzleSizesOf(printer, view);
   const size = choices.nozzle ?? printer.nozzle;
   const heldBy = (z: string) =>
@@ -290,31 +290,7 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
             onChange={(extruder) => set({ extruder })}
           />
         )}
-        <Select
-          label="Filament profile"
-          value={choices.filamentPreset || null}
-          placeholder={profiles.length === 0 ? "None yet" : mustPick ? "Pick the loaded filament's profile" : "Pick a profile"}
-          error={mustPick && profiles.length > 0 && !chosenProfile ? "Pick one to slice." : null}
-          hint={
-            profiles.length === 0 ? (
-              <>
-                No {material} profile on the {printer.name} yet. Add one on <AddOnPage code={printer.code} />.
-              </>
-            ) : (
-              filamentHint
-            )
-          }
-          onChange={(filamentPreset) => {
-            // Another material's profile: the plate prints in that material now.
-            const other = otherProfiles.find((p) => p.name === filamentPreset);
-            if (other && onMaterial) return onMaterial(materialOfProfile(other.type)!, filamentPreset);
-            set({ filamentPreset, spoolColourId: null });
-          }}
-          options={[
-            ...profiles.map((p) => ({ value: p.name, label: profileLabel(p.name), hint: p.mine ? "Set up by the makerspace" : undefined })),
-            ...otherProfiles.map((p) => ({ value: p.name, label: profileLabel(p.name), hint: `${p.type}: the plate prints in ${materialOfProfile(p.type)} instead` })),
-          ]}
-        />
+        <FilamentBoxes printer={printer} boxes={boxes} plateProfile={choices.filamentPreset} />
       </Section>
 
       <Section tone="quality" title="Basics">
@@ -491,6 +467,156 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * The plate's filament boxes: one per filament the printer can hold, filled from what is loaded there, and
+ * any added with the +. Under each, its profile: any of the printer's, so picking another material's makes the
+ * box that material (greyed, with the reason, where that would put two kinds on one nozzle). A click on a box
+ * opens its profile's colours. Box 1's profile is the plate's own (`plateProfile`, kept in step by the builder).
+ */
+function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; boxes: Boxes; plateProfile: string }) {
+  const mustPick = mustPickFilament(printer);
+  const one = boxes.list.length === 1 && !boxes.onAdd;
+  const profileOf = (f: PlateFilament, slot: number) => (slot === 1 ? plateProfile || f.profile : f.profile);
+  // What each box needs said under the row: no profile of its material yet, or one to pick by hand.
+  const hints = boxes.list.flatMap((f, i) => {
+    if (isEmptyBox(f)) return [];
+    const slot = i + 1;
+    const on = one ? "" : `${slot}: `;
+    if (profilesOf(printer, f.material).length === 0)
+      return [
+        <Hint key={slot}>
+          {on}No {f.material} profile on the {printer.name} yet. Add one on <AddOnPage code={printer.code} />.
+        </Hint>,
+      ];
+    if (mustPick && !profileOf(f, slot)) return [<Hint key={slot}>{`${on}The ${printer.name} can't tell what is loaded: pick the profile of the ${f.material} on it.`}</Hint>];
+    return [];
+  });
+
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-[0.86rem] font-semibold text-text">{one ? "Filament" : "Filaments"}</span>
+      <FilamentSlots label="Filaments" onAdd={boxes.onAdd} addLabel="Add a filament box">
+        {boxes.list.map((f, i) => {
+          const slot = i + 1;
+          const empty = isEmptyBox(f);
+          const profile = profileOf(f, slot);
+          const place = boxes.placeOf(slot);
+          const known = printer.filaments.some((p) => p.name === profile);
+          const title = empty
+            ? `${slot}: empty. Pick a profile under it.`
+            : `${slot}: ${f.material} · ${f.colourName}${place ? `, from ${place}` : ", tied to no spool"}. Click for its colours.`;
+          return (
+            <Slot
+              key={slot}
+              n={slot}
+              colourHex={f.colourHex}
+              empty={empty}
+              title={title}
+              wrong={!empty && !known}
+              popoverLabel={`Colours for ${slot}`}
+              popover={empty ? undefined : (close) => <BoxColours printer={printer} box={f} profile={profile} onPick={(c) => (boxes.onColour(slot, c), close())} />}
+              control={
+                <Select
+                  size="xs"
+                  hideLabel
+                  label={`Profile for ${slot}`}
+                  value={known ? profile : null}
+                  placeholder="Pick…"
+                  title={known ? profileLabel(profile) : undefined}
+                  onChange={(name) => boxes.onProfile(slot, name)}
+                  options={profileOptions(printer, f, slot, boxes)}
+                />
+              }
+            />
+          );
+        })}
+      </FilamentSlots>
+      {hints}
+    </div>
+  );
+}
+
+const Hint = ({ children }: { children: ReactNode }) => <p className="m-0 text-[0.8rem] leading-snug text-quiet">{children}</p>;
+
+/**
+ * The profiles a box can take: its own material's first, best first; then, where the material may change (and
+ * always for an empty box), every other material's, each refused with the reason where it would mix kinds.
+ */
+function profileOptions(printer: Printer, box: PlateFilament, slot: number, boxes: Boxes): Option[] {
+  const empty = isEmptyBox(box);
+  const own = empty ? [] : profilesOf(printer, box.material).map((p): Option => ({ value: p.name, label: profileLabel(p.name), short: shortProfile(p.name, p.type), hint: p.mine ? "Set up by the makerspace" : undefined }));
+  if (!empty && !boxes.canSwitch) return own;
+  const materials = [...new Set(printer.filaments.map((p) => materialOfProfile(p.type)).filter((m): m is string => Boolean(m) && m !== box.material))];
+  const others = materials.flatMap((material) => {
+    const why = boxes.refuse(slot, material);
+    return printer.filaments
+      .filter((p) => materialOfProfile(p.type) === material)
+      .map(
+        (p): Option => ({
+          value: p.name,
+          label: profileLabel(p.name),
+          short: shortProfile(p.name, p.type),
+          disabled: Boolean(why),
+          hint: why ?? (empty ? (p.mine ? `${p.type} · set up by the makerspace` : p.type) : p.type === material ? `Makes this box ${material}` : `${p.type}: makes this box ${material}`),
+        }),
+      );
+  });
+  return [...own, ...others];
+}
+
+/** "Bambu PLA Basic @BBL H2C" → "PLA Basic": short enough for the box under a filament. */
+function shortProfile(name: string, type: string): string {
+  const words = profileLabel(name).split(" ");
+  // The maker's name goes when the material follows it.
+  const rest = words.slice(1).join(" ");
+  return words.length > 1 && rest.toUpperCase().includes(type.toUpperCase()) ? rest : words.join(" ");
+}
+
+/** A profile's colours, by name and colour; the material's own when the profile has none. */
+function coloursOf(printer: Printer, material: string, profile: string): Colour[] {
+  const palette = filamentById(material)?.colours ?? [];
+  const ids = printer.filaments.find((p) => p.name === profile)?.colours ?? [];
+  if (ids.length === 0) return palette;
+  return ids.map((id) => palette.find((c) => c.id === id) ?? { id, name: colourLabel(id), hex: hexOfColourId(id) ?? "#9a9a9a" });
+}
+
+/** What opens from a box: its profile's colours, the box's own marked. A click makes the box that colour. */
+function BoxColours({ printer, box, profile, onPick }: { printer: Printer; box: PlateFilament; profile: string; onPick: (colour: Colour) => void }) {
+  const colours = coloursOf(printer, box.material, profile);
+  const own = printer.filaments.find((p) => p.name === profile)?.colours?.length;
+  const isOn = (c: Colour) => (box.spoolColourId ? box.spoolColourId === c.id : c.name === box.colourName || c.hex.toLowerCase() === box.colourHex.toLowerCase());
+  const on = colours.find(isOn);
+  return (
+    <>
+      <SlotHeading>{own ? `${profileLabel(profile)} colours` : `${box.material} colours`}</SlotHeading>
+      {colours.length ? (
+        <div role="radiogroup" aria-label="Colour" className="grid grid-cols-2 gap-1">
+          {colours.map((c) => {
+            const checked = c === on;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                onClick={() => onPick(c)}
+                className={`flex min-w-0 cursor-pointer items-center gap-2 rounded-[7px_3px_6px_4px/4px_6px_3px_7px] px-2 py-1.5 text-left text-[0.84rem] outline-none transition-colors focus-visible:outline-3 focus-visible:outline-link ${checked ? "bg-link-wash font-semibold text-link" : "hover:bg-text/[0.06]"}`}
+              >
+                <Swatch hex={c.stops?.length ? c.stops : c.hex} size={16} />
+                <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                {checked && <PixelIcon name="check" size={11} className="flex-none" />}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="m-0 text-[0.8rem] text-quiet">No colours for {box.material} yet.</p>
+      )}
+      {!own && profile && <p className="m-0 text-[0.76rem] leading-snug text-faint">{profileLabel(profile)} has no colours of its own.</p>}
+    </>
   );
 }
 

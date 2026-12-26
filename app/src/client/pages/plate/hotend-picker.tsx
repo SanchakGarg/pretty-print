@@ -2,17 +2,16 @@ import { Popover } from "radix-ui";
 import { useState } from "react";
 
 import { PixelIcon } from "@client/ui/pixel/icons";
-import { Spool3D } from "@client/ui/spool";
 import { mm } from "@shared/nozzles";
 
 import type { HotendOption } from "./send-rows";
 
 /*
- * The H2C send dialog's filaments, as Bambu Studio lays them out: each
- * filament a small box (its slot number and its colour as a spool), and under
- * it a dropdown that opens on the printer's hotends drawn as nozzles: the
- * ones on the carriages first, each on its own (the left nozzle is fixed; the
- * rack's swap onto the right), then the rack's six slots in a 3 × 2 grid. Each shows its size and
+ * The H2C send dialog's nozzle for each filament, as Bambu Studio has it:
+ * under each filament's box (ui/filament-slots), a dropdown that opens on
+ * the printer's hotends drawn as nozzles: the ones on the carriages first,
+ * each on its own (the left nozzle is fixed; the rack's swap onto the
+ * right), then the rack's six slots in a 3 × 2 grid. Each shows its size and
  * kind; one this filament cannot use is greyed, with the reason.
  */
 
@@ -43,30 +42,6 @@ export function HotendDrawing({ look, size = 28 }: { look: Look; size?: number }
         </>
       )}
     </svg>
-  );
-}
-
-/** White or ink on a filament colour, whichever reads. */
-function inkOn(hex: string): string {
-  const m = /^#?([0-9a-f]{6})/i.exec(hex);
-  if (!m) return "var(--color-ink)";
-  const n = parseInt(m[1]!, 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#2a2622" : "#fff";
-}
-
-/** The small box for one filament: its slot number on its colour, and the colour as a spool. */
-export function FilamentBox({ slot, colourHex, size = 44 }: { slot: number; colourHex: string; size?: number }) {
-  return (
-    <span className="px relative grid flex-none place-items-center overflow-hidden bg-well [--px-c:var(--color-ink)] [--px-b:1.5px] [--px-r:8px]" style={{ width: size, height: size }}>
-      <Spool3D colour={colourHex} size={size - 12} />
-      <span
-        className="tnum absolute left-0 top-0 grid h-[18px] min-w-[18px] place-items-center rounded-br-[6px] px-1 text-[0.72rem] font-bold leading-none shadow-[1.5px_1.5px_0_0_var(--color-ink)]"
-        style={{ background: colourHex, color: inkOn(colourHex) }}
-      >
-        {slot}
-      </span>
-    </span>
   );
 }
 

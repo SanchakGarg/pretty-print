@@ -38,14 +38,15 @@ import type { MenuEntry } from "@client/ui/context-menu";
 import { Dialog } from "@client/ui/overlay";
 import { FilamentChip, FilamentChips, type Thumbable } from "@client/ui/part-thumb";
 import { PixelIcon } from "@client/ui/pixel/icons";
+import { FilamentSlots, Slot } from "@client/ui/filament-slots";
 import { EmptyState } from "@client/ui/scene";
 import { Page } from "@client/ui/shell";
 import { Card } from "@client/ui/surface";
 import { Tabs } from "@client/ui/tabs";
 import { useToast } from "@client/ui/toast";
 import { slicerName, type AfterSave, type ArrangeInput, type ColourPaint, type NewPlateInput, type PartView, type PlateDetail, type PlateFilament, type PrintOptions, type SendInput } from "@shared/api";
-import { colourOf } from "@shared/filaments";
-import { COLOUR_PAINT_OFF, nozzleLabel } from "@shared/nozzles";
+import { colourOf, filamentById, type Colour } from "@shared/filaments";
+import { COLOUR_PAINT_OFF, MAX_SLOTS, nozzleLabel } from "@shared/nozzles";
 import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
 import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
@@ -58,10 +59,34 @@ import { matrixOf } from "@shared/geometry/placement";
 import { plateReach } from "@shared/geometry/reach";
 import type { Quat, Vec2, Vec3 } from "@shared/geometry/types";
 
-import { loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
-import { ColourStrip } from "./colour-strip";
+import { bestFilament, loadRemembered, modelColour, mustPickFilament, saveRemembered, startChoices, type Choices, type Printer } from "./choices";
 import { keepTowerOnBed, towerBox, towerHits } from "./prime-tower";
-import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, nearestSpool, packFilaments, paletteName, rebind, spoolClash, spoolFilament, spoolProfile, spoolsOf, startOneFilament, startPalette, withBase, withSpool, type Spool } from "./filaments";
+import {
+  boxBlock,
+  boxForPart,
+  canPaintColour,
+  capacityOf,
+  emptyBox,
+  fromSpool,
+  isEmptyBox,
+  lookOf,
+  looseExtruder,
+  looseFilament,
+  materialOfSpool,
+  nearestSpool,
+  packFilaments,
+  paletteName,
+  rebind,
+  reopenPalette,
+  singleNozzleOf,
+  spoolClash,
+  spoolFilament,
+  spoolsOf,
+  startOneFilament,
+  startPalette,
+  withBase,
+  type Spool,
+} from "./filaments";
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
@@ -114,6 +139,9 @@ function busyElsewhere(target: EventTarget | null, closedPickers = false) {
   const inputs = closedPickers ? 'input:not([type="range"])' : "input";
   return Boolean(el?.closest?.(`${inputs}, textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]${picker}`));
 }
+
+/** The slots walls, infill, supports or the tower are printed in, when not each object's own. */
+const featureSlots = (settings: PrintSettings) => Object.values(settings.featureFilaments ?? {}).filter((n): n is number => typeof n === "number" && n > 0);
 
 /** A save turned away because some copies went onto another plate meanwhile: the "Someone got there first" dialog. */
 class Conflict extends Error {}
@@ -210,7 +238,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const c = choices[key];
     const picked = c?.spoolColourId && c.spoolColourId !== NO_COLOUR_SETTINGS ? hexOfColourId(c.spoolColourId) : null;
     if (picked) return picked;
-    const first = filaments[key]?.[0];
+    const first = filaments[key]?.find((f) => !isEmptyBox(f));
     if (first && spoolsHere(key).some((s) => fromSpool(first, s))) return first.colourHex;
     return c ? modelColour(printerOf(key), c, colourOf(t.material, t.colourName)?.id ?? null, first?.colourHex ?? t.colourHex) : t.colourHex;
   };
@@ -225,11 +253,16 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const spoolsHere = (key: string): Spool[] => spoolsOf(freshOptions?.find((p) => p.code === printerOf(key).code) ?? printerOf(key));
   /** Colour can be painted on this tab's plate: its printer has several nozzles or toolheads. */
   const paintsColour = (key: string) => canPaintColour(printerOf(key), viewFor(printerOf(key).code));
-  // Where each plate starts: an edited one keeps its own; a new one takes the spools loaded nearest its parts' colours.
+  // Where each plate starts: an edited one keeps its own boxes, then the printer's other loaded places; a new one
+  // gets a box per filament the printer holds, each part on the one nearest its colour.
   const [opening] = useState(() =>
     Object.fromEntries(
       tabs.map((t) => {
-        if (t.filaments?.length) return [t.key, { filaments: t.filaments, base: {} as Record<string, number> }];
+        if (t.filaments?.length) {
+          const printer = printerOf(t.key);
+          const view = viewFor(printer.code);
+          return [t.key, { filaments: canPaintColour(printer, view) ? reopenPalette(t.filaments, printer, view) : t.filaments, base: {} as Record<string, number> }];
+        }
         const printer = printerOf(t.key);
         const profile = choices[t.key]?.filamentPreset ?? "";
         if (!canPaintColour(printer)) return [t.key, { filaments: [startOneFilament(printer, t.material, t.colourName, t.colourHex, profile)], base: {} as Record<string, number> }];
@@ -342,8 +375,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     if (tool === "colour") {
       const partId = layout.copies.find((c) => picked.has(c.id))?.partId;
       const base = (partId && layout.paint[partId]?.colour?.base) || 1;
-      const count = filaments[tab]?.length ?? 1;
-      setBrush(count > 1 ? (base === 1 ? 2 : 1) : base);
+      const other = (filaments[tab] ?? []).findIndex((_, i) => i + 1 !== base && !boxWhy(i + 1)) + 1;
+      setBrush(other || base);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when painting starts
   }, [tool, tab]);
@@ -372,65 +405,112 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     if (twins) toast.note(`${twins === 1 ? "Another copy" : `${twins} other copies`} of ${parts.length === 1 ? "that part" : "those parts"} changed too: copies share their colours.`);
   };
 
-  /** A loaded spool clicked in the strip. */
-  const pickSpool = (spool: Spool) => {
-    const loaded = freshOptions?.find((p) => p.code === printer.code) ?? printer;
-    const why = spoolBlocked(spool);
-    if (why) return toast.note(why);
-    if (!colourHere) {
-      // One nozzle: it is the plate's one filament, in its own material, with the profile it matched.
-      const material = materialOfSpool(spool) ?? here.material;
-      const next = spoolFilament(loaded, spool, material);
-      setFilamentsOf(tab, [next]);
-      if (material !== here.material) {
-        setTabs((all) => all.map((x) => (x.key === tab ? { ...x, material, colourName: next.colourName, colourHex: next.colourHex } : x)));
-        toast.note(`This plate prints in ${material} now, from the spool in ${spool.place}.`);
-      }
-      const c = choices[tab]!;
-      setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: spoolProfile(loaded, spool, material), spoolColourId: null } }));
-      return;
-    }
-    const warning = spoolClash(filaments[tab] ?? [], spool, nozzleName);
-    const got = withSpool(filaments[tab] ?? [], loaded, spool, materialOfSpool(spool) ?? here.material);
-    if (got.filaments.length !== (filaments[tab] ?? []).length) setFilamentsOf(tab, got.filaments);
-    applySlot(got.slot);
-    if (warning) toast.note(warning);
-  };
-  /**
-   * A profile of another material was picked in the panel: the plate's first colour prints in that material,
-   * from the loaded spool of it nearest its colour (one that keeps each nozzle to one kind), else in its colour
-   * tied to no spool.
-   */
-  const switchMaterial = (material: string, profile: string) => {
-    const loaded = freshOptions?.find((p) => p.code === printer.code) ?? printer;
-    const list = filaments[tab] ?? [];
-    const first = list[0];
-    const others = colourHere ? list.slice(1) : [];
-    const hex = first?.colourHex ?? here.colourHex;
-    const free = (sp: Spool) => !others.some((f) => fromSpool(f, sp));
-    const spool = nearestSpool(spoolsHere(tab), material, hex, (sp) => free(sp) && !spoolClash(others, sp, nozzleName)) ?? nearestSpool(spoolsHere(tab), material, hex, free);
-    const name = first && colourOf(material, first.colourName) ? first.colourName : paletteName(material, hex);
-    const next = spool ? { ...spoolFilament(loaded, spool, material), profile } : looseFilament(material, name, hex, profile);
-    setFilamentsOf(tab, [next, ...others]);
-    setTabs((all) => all.map((x) => (x.key === tab ? { ...x, material, colourName: next.colourName, colourHex: next.colourHex } : x)));
-    const c = choices[tab]!;
-    setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: profile, spoolColourId: null } }));
-    toast.note(spool ? `This plate prints in ${material} now, from the spool in ${spool.place}.` : `This plate prints in ${material} now. No ${material} is loaded on the ${printer.name} that fits, so load some before it prints.`);
+  /* ----- the filament boxes: the colours a plate prints and paints in ----- */
+
+  /** "the left nozzle", "T2": where a nozzle of this printer is, in words. */
+  const whereOn = (p: Printer) => (index: number) => {
+    const name = nozzleLabel(lookOf(p, viewFor(p.code)), index, 2);
+    return /^T\d/.test(name) ? name : `the ${name.toLowerCase()}`;
   };
   /** "left nozzle", "T2". */
-  const nozzleName = (index: number) => {
-    const name = nozzleLabel(lookOf(printer, viewFor(printer.code)), index, 2);
-    return /^T\d/.test(name) ? name : name.toLowerCase();
+  const nozzleName = (index: number) => whereOn(printer)(index).replace(/^the /, "");
+  /** One nozzle takes every filament on this tab's printer (a P2S): one kind of filament per plate. */
+  const singleHere = singleNozzleOf(printer, viewFor(printer.code));
+  /** This tab's printer as it is now, with what is loaded on it. */
+  const loadedHere = () => freshOptions?.find((p) => p.code === printer.code) ?? printer;
+  /** The boxes a tab's plate uses now (from 1): its objects' colours, and its walls', supports' or tower's. */
+  const usedOf = (key: string) => [...new Set([...plateSlotsUsed(Object.values(layouts[key]!.paint)), ...featureSlots(choices[key]!.settings)])].sort((a, b) => a - b);
+
+  /**
+   * Why a box can't be painted with or given to objects now, or null when it can: nothing is chosen for it yet,
+   * or its kind would share a nozzle with another kind in use. One in use already is never refused.
+   */
+  const boxWhy = (slot: number): string | null => {
+    const list = filaments[tab] ?? [];
+    const used = usedOf(tab);
+    if (used.includes(slot) && list[slot - 1] && !isEmptyBox(list[slot - 1]!)) return null;
+    return boxBlock(list, used, slot, singleHere, whereOn(printer));
+  };
+  /** A box clicked in the paint bar. */
+  const pickBox = (slot: number) => {
+    const why = boxWhy(slot);
+    if (why) return toast.note(why);
+    applySlot(slot);
+  };
+  /** Where a box prints from ("AMS 1 · 3", "T2"), or "" when it is tied to no spool. */
+  const placeOfBox = (slot: number) => {
+    const f = filaments[tab]?.[slot - 1];
+    return (f && !isEmptyBox(f) && spoolsHere(tab).find((sp) => fromSpool(f, sp))?.place) || "";
+  };
+
+  /**
+   * Box `slot` in another material: from the loaded spool of it nearest the box's colour that no other box
+   * prints from and that keeps one kind per nozzle; else in that colour (an empty box: the material's first),
+   * tied to no spool.
+   */
+  const boxAs = (slot: number, material: string): PlateFilament => {
+    const list = filaments[tab] ?? [];
+    const box = list[slot - 1];
+    const own = box && !isEmptyBox(box) ? box : null;
+    const others = list.filter((_, i) => i !== slot - 1);
+    const inUse = usedOf(tab).flatMap((s) => (s !== slot && list[s - 1] && !isEmptyBox(list[s - 1]!) ? [list[s - 1]!] : []));
+    const hex = own?.colourHex ?? filamentById(material)?.colours[0]?.hex ?? "#2b2b2b";
+    const loaded = loadedHere();
+    const spool = nearestSpool(spoolsHere(tab), material, hex, (sp) => !others.some((f) => fromSpool(f, sp)) && !spoolClash(inUse, sp, nozzleName, singleHere));
+    if (spool) return spoolFilament(loaded, spool, material);
+    const name = own && colourOf(material, own.colourName) ? own.colourName : paletteName(material, hex);
+    const profile = bestFilament(loaded, material, colourOf(material, name)?.id ?? null);
+    return { ...looseFilament(material, name, hex, profile), extruder: looseExtruder(inUse, material, hex, spoolsHere(tab), singleHere) };
+  };
+  /** Why box `slot` can't print in this material: it would put two kinds on one nozzle with a box in use. */
+  const refuseBox = (slot: number, material: string): string | null => {
+    const list = [...(filaments[tab] ?? [])];
+    const box = list[slot - 1];
+    if (box && !isEmptyBox(box) && box.material === material) return null;
+    list[slot - 1] = boxAs(slot, material);
+    return boxBlock(list, usedOf(tab), slot, singleHere, whereOn(printer));
   };
   /**
-   * Why a loaded spool can't go on this plate. Several nozzles: kinds of filament mix, but never on one
-   * nozzle; one nozzle: it must be the plate's material.
+   * Writes one box. Box 1 is the plate's own filament: its profile and colour settings are the plate's, and
+   * on a plate of one filament (or when box 1 is in use) the tab takes its material and colour.
    */
-  const spoolBlocked = (spool: Spool): string | null => {
-    // Any material the slicer knows: a spool of another one switches the plate (one nozzle) or joins it.
-    if (!materialOfSpool(spool)) return `Holds ${spool.type}, which plates here don't print with.`;
-    return null;
+  const putBox = (slot: number, box: PlateFilament) => {
+    const list = [...(filaments[tab] ?? [])];
+    list[slot - 1] = box;
+    setFilamentsOf(tab, list);
+    if (slot !== 1 || isEmptyBox(box)) return;
+    const c = choices[tab]!;
+    setChoices((all) => ({ ...all, [tab]: { ...c, filamentPreset: box.profile, spoolColourId: box.spoolColourId ?? null } }));
+    if (!here.merged || usedOf(tab).includes(1)) setTabs((all) => all.map((x) => (x.key === tab ? { ...x, material: box.material, colourName: box.colourName, colourHex: box.colourHex } : x)));
   };
+  /**
+   * A profile picked under a box. Its own material's: the box keeps its colour (and that colour's settings, if
+   * the profile has them). Another material's: the box becomes that material (see boxAs), unless that would mix
+   * kinds on a nozzle.
+   */
+  const setBoxProfile = (slot: number, profile: string) => {
+    const box = (filaments[tab] ?? [])[slot - 1];
+    const chosen = printer.filaments.find((p) => p.name === profile);
+    const material = chosen ? materialOfSpool({ type: chosen.type }) : null;
+    if (!box || !chosen || !material) return;
+    if (!isEmptyBox(box) && box.material === material) {
+      const keep = box.spoolColourId && (chosen.colours ?? []).includes(box.spoolColourId);
+      return putBox(slot, { ...box, profile, spoolColourId: keep ? box.spoolColourId : null });
+    }
+    if (locked && !isEmptyBox(box)) return;
+    const why = refuseBox(slot, material);
+    if (why) return toast.note(why);
+    putBox(slot, { ...boxAs(slot, material), profile });
+  };
+  /** A colour picked for a box: it prints in it, with its settings. A box on a spool of another colour lets go of that spool (Send finds the nearest). */
+  const setBoxColour = (slot: number, colour: Colour) => {
+    const box = (filaments[tab] ?? [])[slot - 1];
+    if (!box || isEmptyBox(box)) return;
+    const same = box.colourHex.toLowerCase() === colour.hex.toLowerCase();
+    putBox(slot, { ...box, colourName: colour.name, colourHex: colour.hex, spoolColourId: colour.id, tray: same ? box.tray : null });
+  };
+  /** One more box, empty, at the end. */
+  const addBox = () => setFilamentsOf(tab, [...(filaments[tab] ?? []), emptyBox()]);
 
   const pick = useCallback((id: string | null, adding = false) => {
     setSelected((before) => {
@@ -733,8 +813,13 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     if (next.printerCode === now.printerCode) return;
     const to = options.find((p) => p.code === next.printerCode) ?? printer;
     replace(tab, (l) => refit(l, models, to.bed));
-    if (canPaintColour(to, viewFor(to.code))) setFilamentsOf(tab, rebind(filaments[tab] ?? [], freshOptions?.find((p) => p.code === to.code) ?? to));
-    else toOneColour(tab, to, next);
+    if (canPaintColour(to, viewFor(to.code))) {
+      // The same boxes, each on the new printer's spool nearest it; then its other loaded places.
+      const loaded = freshOptions?.find((p) => p.code === to.code) ?? to;
+      const kept = rebind(filaments[tab] ?? [], loaded);
+      while (kept.length > 1 && isEmptyBox(kept.at(-1)!)) kept.pop();
+      setFilamentsOf(tab, reopenPalette(kept, loaded, viewFor(to.code)));
+    } else toOneColour(tab, to, next);
   };
 
   /**
@@ -827,18 +912,18 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       }
       return next;
     });
-    // On a plate of several colours, a part new to it starts on the spool nearest its colour.
+    // On a plate of several colours, a part new to it starts in the box nearest its colour (or one of its own).
     let list = filaments[tab] ?? [];
     const paintFor = new Map<string, typeof EMPTY_PAINT & { colour?: ColourPaint }>();
     if (colourHere) {
-      const spools = spoolsHere(tab);
+      const used = new Set(usedOf(tab));
+      const plateProfile = choices[tab]!.filamentPreset;
       for (const p of picks) {
         if (layout.paint[p.part.id]) continue;
-        const now = list;
-        const spool = nearestSpool(spools, p.part.material, p.part.colourHex, (sp) => !spoolClash(now, sp, nozzleName)) ?? nearestSpool(spools, p.part.material, p.part.colourHex);
-        if (!spool) continue;
-        const got = withSpool(list, printer, spool, p.part.material);
+        const own = p.part.material === here.material && plateProfile ? plateProfile : bestFilament(printer, p.part.material, colourOf(p.part.material, p.part.colourName)?.id ?? null) || plateProfile;
+        const got = boxForPart(loadedHere(), list, used, p.part, singleHere, own);
         list = got.filaments;
+        used.add(got.slot);
         paintFor.set(p.part.id, { ...EMPTY_PAINT, colour: { base: got.slot, slots: {} } });
       }
       if (list !== filaments[tab]) setFilamentsOf(tab, list);
@@ -944,8 +1029,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const label = (key: string) => {
     const t = tabs.find((x) => x.key === key)!;
     if (!t.merged) return `${t.material} · ${t.colourName}`;
-    // A plate of several kinds of filament names them all.
-    return [...new Set([t.material, ...(filaments[key] ?? []).map((f) => f.material)])].join(" + ");
+    // A plate of several kinds of filament names them all (the kinds its objects use).
+    const boxes = filaments[key] ?? [];
+    return [...new Set([t.material, ...usedOf(key).flatMap((s) => (boxes[s - 1] && !isEmptyBox(boxes[s - 1]!) ? [boxes[s - 1]!.material] : []))])].join(" + ");
   };
   const filled = tabs.filter((t) => layouts[t.key]!.copies.length > 0);
   const several = tabs.length > 1;
@@ -970,8 +1056,19 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       if (!choices[t.key]!.processPreset || p.processes.length === 0) return `${on(t.key)}The ${p.name} has no process profile yet: add one on its page.`;
     }
     for (const t of list) {
-      if (choices[t.key]!.filamentPreset) continue;
       const p = printerOf(t.key);
+      if (paintsColour(t.key)) {
+        // Every box in use needs a profile of this printer's, and one kind of filament per nozzle.
+        const boxes = filaments[t.key] ?? [];
+        const used = usedOf(t.key).filter((s) => boxes[s - 1] && !isEmptyBox(boxes[s - 1]!));
+        const profileOf = (s: number) => (s === 1 ? choices[t.key]!.filamentPreset || boxes[0]!.profile : boxes[s - 1]!.profile);
+        const missing = used.find((s) => !p.filaments.some((f) => f.name === profileOf(s)));
+        if (missing) return `${on(t.key)}Pick a filament profile for ${missing}.`;
+        const clash = used.length ? boxBlock(boxes, used, used[0]!, singleNozzleOf(p, viewFor(p.code)), whereOn(p)) : null;
+        if (clash) return `${on(t.key)}${clash}`;
+        continue;
+      }
+      if (choices[t.key]!.filamentPreset) continue;
       return `${on(t.key)}${mustPickFilament(p) ? `The ${p.name} can't tell what is loaded: pick its filament profile.` : "Pick a filament profile."}`;
     }
     return null;
@@ -1021,8 +1118,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     const synced = list.map((f, i) => (i === 0 ? { ...f, profile: c.filamentPreset || f.profile, spoolColourId: c.spoolColourId ?? null } : f));
     return packFilaments(synced, paintOnBed(key), paintsColour(key), featureSlots(c.settings));
   };
-  /** The slots walls, infill, supports or the tower are printed in, when not each object's own. */
-  const featureSlots = (settings: PrintSettings) => Object.values(settings.featureFilaments ?? {}).filter((n): n is number => typeof n === "number" && n > 0);
   /** How many colours a tab's plate prints in: what its parts use, and what its walls, supports or tower use. */
   const coloursOf = (key: string) =>
     paintsColour(key) ? new Set([...plateSlotsUsed(Object.values(layouts[key]!.paint)), ...featureSlots(choices[key]!.settings)].filter((n) => n <= (filaments[key]?.length ?? 1))).size : 1;
@@ -1273,18 +1368,40 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   const toolWhy = (t: Tool) => (t === "colour" && !colourHere ? COLOUR_PAINT_OFF : null);
   // The prime tower: a plate in several colours has one, standing on the bed beside its objects.
   const towerHere = towerOf(tab);
-  // While painting colour, every loaded colour (toolheads too) is the brush's palette. Only what is loaded shows.
-  const strip = spoolsHere(tab).length > 0 && (
-    <ColourStrip
-      spools={spoolsHere(tab)}
-      filaments={filaments[tab] ?? []}
-      mode={!colourHere ? "one" : tool === "colour" ? "brush" : "colours"}
-      picked={pickedParts().map((id) => layout.paint[id]?.colour?.base ?? 1)}
-      pickedCount={picked.size}
-      brush={brush}
-      onSpool={pickSpool}
-      blocked={spoolBlocked}
-    />
+  // While painting colour, the plate's boxes are the brush's palette: empty ones, and ones of a kind that would
+  // share a nozzle with another kind in use, greyed.
+  const strip = colourHere && (filaments[tab]?.length ?? 0) > 0 && (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-rule/60 px-2 py-1.5 sm:px-3">
+      <FilamentSlots size="bar" label="Colours to paint with">
+        {(filaments[tab] ?? []).map((f, i) => {
+          const slot = i + 1;
+          const empty = isEmptyBox(f);
+          return (
+            <Slot
+              key={slot}
+              n={slot}
+              colourHex={f.colourHex}
+              empty={empty}
+              on={brush === slot}
+              blocked={boxWhy(slot)}
+              title={empty ? `${slot}: empty` : `${slot}: ${brushName(slot)}`}
+              caption={
+                empty ? (
+                  <span className="text-[0.72rem] text-faint">Empty</span>
+                ) : (
+                  <>
+                    <span className="whitespace-nowrap text-[0.72rem] font-semibold">{f.material}</span>
+                    <span className="whitespace-nowrap text-[0.66rem] text-quiet">{f.colourName}</span>
+                  </>
+                )
+              }
+              onClick={() => pickBox(slot)}
+            />
+          );
+        })}
+      </FilamentSlots>
+      <span className="ml-auto hidden px-1 text-[0.78rem] leading-snug text-quiet @lg:inline">Click a colour to paint with it.</span>
+    </div>
   );
   const cloneWhyOf = (copyIds: string[]) => {
     const plan = planClone(copyIds);
@@ -1654,7 +1771,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               options={options}
               // Slot 1's material: on a plate of several kinds, the profile picked here is slot 1's.
               material={filaments[tab]?.[0]?.material || here.material}
-              onMaterial={view === "edit" && !locked ? switchMaterial : undefined}
               colourHex={here.colourHex}
               colourName={here.colourName}
               printerView={printerView}
@@ -1664,6 +1780,16 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               reach={checks[tab]!.reach}
               choices={choices[tab]!}
               onChoose={choose}
+              boxes={{
+                list: filaments[tab] ?? [],
+                placeOf: placeOfBox,
+                refuse: refuseBox,
+                canSwitch: view === "edit" && !locked,
+                onProfile: setBoxProfile,
+                onColour: setBoxColour,
+                // More boxes on a printer that holds several filaments, up to 10.
+                onAdd: colourHere && capacityOf(printer, printerView) > 1 && (filaments[tab]?.length ?? 0) < MAX_SLOTS ? addBox : undefined,
+              }}
               colourSlots={coloursOf(tab) > 1 ? filaments[tab] : undefined}
               tower={towerHere}
             />

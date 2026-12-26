@@ -104,7 +104,8 @@ function StartNew({ wanted, jobs, options, live, onReload }: { wanted: string[];
       return [{ job, part, material: part.material, colourName: part.colourName, copies, pool }];
     });
     if (found.length === 0) return null;
-    // The printer the plates will most likely start on: with several nozzles or toolheads, every colour of a material shares one plate.
+    // The printer the plates will most likely start on. One that holds several filaments (an AMS, or several nozzles or
+    // toolheads) puts every colour of a material on one plate; with a nozzle per kind, several materials share it too.
     const first = startChoices(options, found[0]!.material, found.map(({ part, copies }) => ({ size: part.size ?? null, copies: copies.length })), loadRemembered(userId));
     const printer = options.find((p) => p.code === first.printerCode);
     const merged = Boolean(printer && canPaintColour(printer));

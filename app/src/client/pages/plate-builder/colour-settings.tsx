@@ -4,6 +4,7 @@ import { Select, Swatch } from "@client/ui/select";
 import type { PlateFilament } from "@shared/api";
 import { FEATURE_FILAMENTS, SCARF_MODES, SEAM_AND_COLOUR_DEFAULTS, type FeatureFilament, type PrintSettings } from "@shared/print-settings";
 
+import { isEmptyBox } from "./filaments";
 import type { TowerBox } from "./prime-tower";
 
 /*
@@ -59,7 +60,8 @@ export function ColourSettings({ s, setting, slots, tower }: { s: PrintSettings;
   const beams = s.interlocking ?? D.interlocking;
   const slotOptions = [
     { value: EACH_OWN, label: "Object default" },
-    ...slots.map((f, i) => ({ value: String(i + 1), label: `${i + 1} · ${f.material} ${f.colourName}`, lead: <Swatch hex={f.colourHex} size={14} /> })),
+    // Empty boxes have nothing to print with.
+    ...slots.flatMap((f, i) => (isEmptyBox(f) ? [] : [{ value: String(i + 1), label: `${i + 1} · ${f.material} ${f.colourName}`, lead: <Swatch hex={f.colourHex} size={14} /> }])),
   ];
   const feature = (key: FeatureFilament) => {
     const n = s.featureFilaments?.[key] ?? 0;
