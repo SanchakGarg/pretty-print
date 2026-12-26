@@ -7,7 +7,7 @@ import { useFilaments } from "@client/lib/api";
 import { choosableColour, choosableFilament, colourOf } from "@shared/filaments";
 import { formatBytes, formatGrams } from "@shared/format";
 
-import type { Draft, DraftChange } from "./use-parts";
+import { makingMesh, type Draft, type DraftChange } from "./use-parts";
 import { plural } from "./words";
 
 
@@ -67,7 +67,7 @@ export function PartRow({
               {file.name}
             </span>
             <span className="mt-0.5 block text-[0.84rem] text-quiet" aria-live="polite">
-              {failed ? null : uploading ? <UploadBar fraction={draft.fraction} /> : selected ? <Facts draft={draft} /> : <Summary draft={draft} />}
+              {failed ? null : makingMesh(draft) ? <MeshBar /> : uploading ? <UploadBar fraction={draft.fraction} /> : selected ? <Facts draft={draft} /> : <Summary draft={draft} />}
             </span>
           </span>
         </button>
@@ -198,6 +198,21 @@ function UploadBar({ fraction }: { fraction: number }) {
         <span className="hatch crawl absolute inset-y-0 left-0 bg-link transition-[width] duration-200" style={{ width: `${percent}%` }} />
       </span>
       <span className="tnum whitespace-nowrap">Uploading {percent}%</span>
+    </span>
+  );
+}
+
+/**
+ * A STEP file is up and the server is making a mesh of it. How long that takes can't be told, so the
+ * bar is full and its hatching crawls.
+ */
+export function MeshBar({ className = "" }: { className?: string }) {
+  return (
+    <span className={`flex items-center gap-2.5 ${className}`}>
+      <span className="relative block h-[10px] w-full max-w-[11rem] overflow-hidden rounded-full border-[1.5px] border-ink bg-card" role="progressbar" aria-label="Making a mesh from the STEP" aria-busy>
+        <span className="hatch crawl absolute inset-0 bg-flame" />
+      </span>
+      <span className="whitespace-nowrap">Making a mesh from the STEP…</span>
     </span>
   );
 }

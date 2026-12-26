@@ -196,6 +196,14 @@ const DRAWINGS = {
       <path d="M9.2 12.6Q9.0 15 9.3 17M7.6 14.8Q9.2 14.6 11 14.9" />
     </>
   ),
+  // A block pulled into two, each half heading its own way.
+  split: (
+    <>
+      <path d="M3.9 4.3Q6.8 3.9 9.8 4.3Q10.2 9 9.8 13.8Q6.8 14.2 4 13.8Q3.5 9 3.9 4.3Z" />
+      <path d="M14.2 4.3Q17.2 3.9 20.1 4.3Q20.5 9 20 13.8Q17.1 14.2 14.3 13.8Q13.8 9 14.2 4.3Z" />
+      <path d="M9.8 19.2Q6.8 18.9 3.6 19.3M5.6 17.2Q4.4 18.3 3.6 19.3Q4.5 20.3 5.7 21.3M14.2 19.2Q17.2 18.9 20.4 19.3M18.4 17.2Q19.6 18.3 20.4 19.3Q19.5 20.3 18.3 21.3" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof DRAWINGS;

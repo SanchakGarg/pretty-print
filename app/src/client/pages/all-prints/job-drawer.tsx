@@ -262,8 +262,8 @@ function PartPanel({ job, part, want }: { job: JobView; part: PartView; want: Dr
               Reject file
             </Button>
           ))}
-        <ButtonLink href={part.modelUrl} download={part.modelName} size="s" icon="download">
-          Download
+        <ButtonLink href={part.sourceUrl ?? part.modelUrl} download={part.modelName} size="s" icon="download">
+          {part.sourceUrl ? "Download STEP" : "Download"}
         </ButtonLink>
         {plateIt && (
           <Button

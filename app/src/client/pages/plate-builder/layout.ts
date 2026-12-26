@@ -87,6 +87,30 @@ export function mapPaint(layout: Layout, step: (paint: PartPaint, partId: string
   return changed ? { ...layout, paint } : layout;
 }
 
+/**
+ * Split to objects: each copy of `whole` becomes one copy of every piece, with the same copy number, in its
+ * place in the list. The pieces are in the file's own frame, so the whole copy's matrix (copy id → matrix,
+ * raw mesh → plate) places each one exactly where it was; `settle` reads it once the pieces' models load.
+ * A copy with no matrix (not placed yet) gets none either. Paint keeps only the colour the whole printed in:
+ * the strokes were on the whole's triangles.
+ */
+export function splitLayout(layout: Layout, whole: string, pieces: readonly string[], matrices: Readonly<Record<string, number[]>>): Layout {
+  if (!pieces.length || !layout.copies.some((c) => c.partId === whole)) return layout;
+  const copies = layout.copies.flatMap((c): Copy[] => {
+    if (c.partId !== whole) return [c];
+    const from = matrices[c.id] ?? c.from;
+    return pieces.map((id) => ({ id: copyId(id, c.n), partId: id, n: c.n, at: null, rotation: STRAIGHT, scale: UNIT_SCALE, ...(from ? { from } : {}) }));
+  });
+  const had = layout.paint[whole];
+  const piecePaint: PartPaint = { ...EMPTY_PAINT, ...(had?.colour ? { colour: { base: had.colour.base, slots: {} } } : {}) };
+  const paint = Object.fromEntries(Object.entries(layout.paint).filter(([id]) => id !== whole));
+  for (const id of pieces) paint[id] ??= piecePaint;
+  return { paint, copies };
+}
+
+/** The parts with a copy on this plate. */
+export const partsOn = (layout: Layout) => new Set(layout.copies.map((c) => c.partId));
+
 export const takeOff = (layout: Layout, partId: string): Layout => removeCopies(layout, layout.copies.filter((c) => c.partId === partId).map((c) => c.id));
 
 /** The nearest spot where a footprint of this size is wholly on the bed. */

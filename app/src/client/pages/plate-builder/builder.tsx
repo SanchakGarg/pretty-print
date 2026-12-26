@@ -6,10 +6,13 @@ import {
   RequestError,
   arrangePlate,
   orientPlate,
+  joinPart,
   keys,
+  piecesQuery,
   request,
   savePlatePicture,
   savePrinterPicture,
+  splitPart,
   uploadFile,
   useAddParts,
   useCreateJob,
@@ -29,7 +32,7 @@ import { drawPlate, drawPrinterPicture } from "@client/three/picture";
 import { useModels } from "@client/three/use-model";
 import { PlateBadge } from "@client/ui/badge";
 import { Button, IconButton } from "@client/ui/button";
-import { cheerBuddy, sadBuddy } from "@client/ui/creature";
+import { buddyBin, cheerBuddy, sadBuddy } from "@client/ui/creature";
 import { NumberField, TextField } from "@client/ui/fields";
 import type { MenuEntry } from "@client/ui/context-menu";
 import { Dialog } from "@client/ui/overlay";
@@ -49,6 +52,7 @@ import { canSlice } from "@shared/roles";
 import { DEFAULT_PLATE_NAME, PLATE_NAME_MAX, tidyPlateName } from "@shared/plate-name";
 import { plateSlotsUsed } from "@shared/plate-filaments";
 import type { PrintSettings } from "@shared/print-settings";
+import { loadModel } from "@shared/geometry/load";
 import { EMPTY_PAINT, type SupportPaint } from "@shared/geometry/paint";
 import { matrixOf } from "@shared/geometry/placement";
 import { plateReach } from "@shared/geometry/reach";
@@ -61,8 +65,8 @@ import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, near
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
-import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, fromMatrix, mapPaint, misfits, moveTo, offBed, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
-import { ObjectList, type ObjectRow } from "./objects";
+import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, fromMatrix, mapPaint, misfits, moveTo, offBed, partsOn, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, splitLayout, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
+import { ObjectList, rowGhosts, type ObjectRow } from "./objects";
 import { Panel } from "./panel";
 import { Picker, type Offer, type Pick } from "./picker";
 import { stepFor } from "./save-plan";
@@ -257,7 +261,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /* ----- what is on each plate ----- */
 
-  const { layouts, change, replace, replaceAll, put, undo, redo, canUndo, canRedo, depth } = useHistory(() =>
+  const { layouts, change, replace, replaceAll, put, undo: undoStep, redo: redoStep, canUndo, canRedo, depth, peekUndo, peekRedo } = useHistory(() =>
     Object.fromEntries(
       tabs.map((t) => {
         // Each part of a new plate starts on the slot of the spool nearest its colour.
@@ -459,8 +463,14 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /* ----- changing the plate ----- */
 
+  /** The list's scroll area: rows seen there when removed fly into the buddy's bin. */
+  const listBox = useRef<HTMLDivElement>(null);
+  /** Every removal goes through here. */
   const remove = (gone: string[]) => {
     if (!gone.length) return;
+    // Before the rows go: copies of the ones in sight, for the buddy to catch. Nobody listening: they just go.
+    const ghosts = rowGhosts(listBox.current, gone);
+    if (ghosts.length) buddyBin(ghosts);
     change(tab, (l) => removeCopies(l, gone));
     setSelected(new Set());
     setTool(null);
@@ -618,6 +628,112 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     }
   };
 
+  /* ----- pieces: a file's separate bodies, and Split to objects ----- */
+
+  /**
+   * Wholes split here, and their pieces. `live` is what the server has now: the pieces (split), or the
+   * whole (joined again by an undo). Undo and redo across a split ask the server first.
+   */
+  const [split, setSplit] = useState<ReadonlyMap<string, { pieces: string[]; live: "whole" | "pieces" }>>(new Map());
+  /** Parts the server has retired for now: split wholes, and the pieces of ones joined again. */
+  const retired = useMemo(() => new Set([...split].flatMap(([whole, s]) => (s.live === "pieces" ? [whole] : s.pieces))), [split]);
+  // What each file on this plate is made of. Pieces made here are one piece each: no need to ask.
+  const madeHere = useMemo(() => new Set([...split.values()].flatMap((s) => s.pieces)), [split]);
+  const piecesWanted = [...partsOn(layout)].filter((id) => !madeHere.has(id));
+  const pieceAnswers = useQueries({ queries: piecesWanted.map((id) => piecesQuery(id)) });
+  const piecesOf = (partId: string) => pieceAnswers[piecesWanted.indexOf(partId)]?.data ?? null;
+  const pieceCount = (partId: string) => {
+    const p = piecesOf(partId);
+    return p ? p.pieces.length + p.more : 0;
+  };
+
+  /** Asking the server to split or join: one at a time, and nothing else undoes meanwhile. */
+  const [working, setWorking] = useState<string | null>(null);
+  const workingNow = useRef(false);
+  const withServer = async (words: string, work: () => Promise<void>) => {
+    if (workingNow.current) return;
+    workingNow.current = true;
+    setWorking(words);
+    try {
+      await work();
+    } catch (error) {
+      sadBuddy();
+      toast.oops(error);
+    } finally {
+      workingNow.current = false;
+      setWorking(null);
+    }
+  };
+
+  /** The pieces join the builder's parts, on the whole's tab and with its copy numbers; the whole stays known, for undo. */
+  const learnPieces = (whole: PartView, pieces: PartView[]) =>
+    setKnown((before) => {
+      const next = new Map(before);
+      const w = before.get(whole.id);
+      if (w) next.set(whole.id, { ...w, part: whole });
+      for (const p of pieces) next.set(p.id, { part: p, jobTitle: w?.jobTitle ?? "", tab: w?.tab ?? tab, pool: w?.pool ?? waitingNumbers(p) });
+      return next;
+    });
+  /** Their meshes, read before the plate changes, so they stand in place at once. One that won't read shows as such later. */
+  const readPieces = (pieces: PartView[]) => Promise.allSettled(pieces.map((p) => loadModel(p.meshUrl, "stl")));
+
+  /** Split to objects: every copy of this object's file becomes one object per piece, where it stood. One undoable step. */
+  const splitObject = (id: string) => {
+    const key = tab;
+    const copy = layouts[key]!.copies.find((c) => c.id === id);
+    if (!copy) return;
+    const whole = copy.partId;
+    // Where each copy stands now: the pieces take its place exactly.
+    const matrices = Object.fromEntries(checks[key]!.placed.filter((p) => p.copy.partId === whole).map((p) => [p.copy.id, matrixOf(p.transform)]));
+    void withServer("Splitting it into pieces…", async () => {
+      const result = await splitPart(client, whole);
+      await readPieces(result.pieces);
+      const ids = result.pieces.map((p) => p.id);
+      learnPieces(result.whole, result.pieces);
+      setSplit((before) => new Map(before).set(whole, { pieces: ids, live: "pieces" }));
+      change(key, (l) => splitLayout(l, whole, ids, matrices));
+      setSelected(new Set(ids.map((p) => copyId(p, copy.n))));
+      setTool(null);
+      cheerBuddy();
+      toast.note(`Split into ${plural(ids.length, "object")}. ${KEYS.undo} joins them again.`);
+    });
+  };
+
+  /** The split that this step of the history crosses, if any: a whole the step brings back, or pieces it brings back. */
+  const crossing = (from: Layout, to: Layout) => {
+    const [had, will] = [partsOn(from), partsOn(to)];
+    for (const [whole, s] of split) {
+      if (s.live === "pieces" && will.has(whole) && !had.has(whole)) return { whole, to: "whole" as const };
+      if (s.live === "whole" && s.pieces.some((p) => will.has(p) && !had.has(p))) return { whole, to: "pieces" as const };
+    }
+    return null;
+  };
+  /** Step back or forward; across a split the server joins or splits first, and only once it agrees does the plate change. */
+  const step = (key: string, back: boolean) => {
+    if (workingNow.current) return;
+    const target = back ? peekUndo(key) : peekRedo(key);
+    const cross = target && crossing(layouts[key]!, target);
+    const move = () => (back ? undoStep(key) : redoStep(key));
+    if (!cross) return move();
+    void withServer(cross.to === "whole" ? "Joining the pieces again…" : "Splitting it into pieces again…", async () => {
+      if (cross.to === "whole") {
+        const result = await joinPart(client, cross.whole);
+        await readPieces([result.whole]);
+        learnPieces(result.whole, result.pieces);
+      } else {
+        const result = await splitPart(client, cross.whole);
+        await readPieces(result.pieces);
+        learnPieces(result.whole, result.pieces);
+      }
+      setSplit((before) => new Map(before).set(cross.whole, { ...before.get(cross.whole)!, live: cross.to }));
+      move();
+      setSelected(new Set());
+      setTool(null);
+    });
+  };
+  const undo = (key: string) => step(key, true);
+  const redo = (key: string) => step(key, false);
+
   const choose = (next: Choices) => {
     const now = choices[tab]!;
     setChoices((all) => ({ ...all, [tab]: next }));
@@ -701,7 +817,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   const [adding, setAdding] = useState(false);
   const offers: Offer[] = [...known.values()]
-    .filter((k) => k.tab === tab)
+    .filter((k) => k.tab === tab && !retired.has(k.part.id))
     .map((k) => {
       const taken = onBuilder(k.part.id);
       return { part: partOf(k.part.id)!, jobTitle: k.jobTitle, free: k.pool.filter((n) => !taken.has(n)) };
@@ -1145,7 +1261,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     // On a plate of several colours, the colour it prints in; else the one it asked for.
     const base = colourHere ? filaments[tab]?.[(layout.paint[c.partId]?.colour?.base ?? 1) - 1] : undefined;
     return part
-      ? [{ id: c.id, name: part.modelName, partCode: part.code, n: c.n, wanted: part.quantity, material: part.material, colourName: base?.colourName ?? part.colourName, colourHex: base?.colourHex ?? part.colourHex, thumb: thumbOf(part) }]
+      ? [{ id: c.id, name: part.modelName, partCode: part.code, n: c.n, wanted: part.quantity, material: part.material, colourName: base?.colourName ?? part.colourName, colourHex: base?.colourHex ?? part.colourHex, thumb: thumbOf(part), pieces: piecesOf(c.partId) }]
       : [];
   });
   const draw = useCallback(
@@ -1197,8 +1313,11 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     return "why" in plan ? plan.why : null;
   };
   const arrangeOff = waitingHere ? "Loading the models" : unreadable.length > 0 ? "A model would not open" : layout.copies.length === 0 ? "Nothing on the plate yet" : null;
-  const barStatus =
-    picked.size === 0
+  /** Why Split to objects is off right now, if it is. */
+  const splitOff = working ? "Busy with the last split" : arrangeOff;
+  const barStatus = working
+    ? working
+    : picked.size === 0
       ? "Pick an object on the bed or in the list to use these tools."
       : picked.size === 1
         ? tool
@@ -1206,10 +1325,28 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           : `Picked ${nameOf([...picked][0]!)}.`
         : `${picked.size} objects picked. Clone and Remove work on all of them; the other tools need just one.`;
 
+  /** One object whose file has two pieces or more (and not too many to split). */
+  const splittable = (id: string) => {
+    const partId = layout.copies.find((c) => c.id === id)?.partId;
+    return Boolean(partId) && pieceCount(partId!) >= 2;
+  };
+
   /** Right-click menus: on objects (on the bed or in the list), or on the empty bed (null). */
   const menuFor = (ids: string[] | null): MenuEntry[] =>
     ids
-      ? objectMenu(ids.length, { tools: view === "edit", keys: KEYS, onTool: setTool, onClone: () => askClone(ids), cloneWhy: cloneWhyOf(ids), onRemove: () => remove(ids), toolWhy, onOrient: () => void orient(ids), orientOff: arrangeOff })
+      ? objectMenu(ids.length, {
+          tools: view === "edit",
+          keys: KEYS,
+          onTool: setTool,
+          onClone: () => askClone(ids),
+          cloneWhy: cloneWhyOf(ids),
+          onRemove: () => remove(ids),
+          toolWhy,
+          onOrient: () => void orient(ids),
+          orientOff: arrangeOff,
+          // Only a file of several pieces, and only one object at a time.
+          ...(ids.length === 1 && splittable(ids[0]!) ? { onSplit: () => splitObject(ids[0]!), splitOff } : {}),
+        })
       : bedMenu(
           {
             objects: layout.copies.length,
@@ -1501,8 +1638,19 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               </Button>
             </div>
             {rows.length ? (
-              <div className="max-h-[min(24rem,40dvh)] overflow-y-auto">
-                <ObjectList rows={rows} selected={picked} problems={problems} onPick={(id, how) => pickInList(id, how, rows.map((r) => r.id))} draw={draw} menuFor={menuFor} />
+              <div ref={listBox} className="max-h-[min(24rem,40dvh)] overflow-y-auto">
+                <ObjectList
+                  key={tab}
+                  rows={rows}
+                  selected={picked}
+                  problems={problems}
+                  onPick={(id, how) => pickInList(id, how, rows.map((r) => r.id))}
+                  onRemove={view === "edit" ? (id) => remove([id]) : undefined}
+                  onSplit={view === "edit" ? splitObject : undefined}
+                  splitOff={splitOff}
+                  draw={draw}
+                  menuFor={menuFor}
+                />
               </div>
             ) : (
               <p className="px-4 py-6 text-center text-[0.9rem] text-quiet">No objects on this plate.</p>

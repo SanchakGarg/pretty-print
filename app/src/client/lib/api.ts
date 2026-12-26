@@ -23,12 +23,14 @@ import type {
   JobQuery,
   JobUpdate,
   JobView,
+  JoinResult,
   Me,
   MeInput,
   AddPartsInput,
   NewJobInput,
   NewPlatesInput,
   NewPrinterInput,
+  PartPieces,
   PartRejection,
   PartUpdate,
   PlateDetail,
@@ -44,6 +46,7 @@ import type {
   SendResult,
   SignInMode,
   SlicingView,
+  SplitResult,
   Role,
   RolePerson,
   RolesView,
@@ -439,6 +442,36 @@ export const weigh = (uploadId: string, material: string, signal?: AbortSignal) 
 
 /** The uploaded file itself, before it is part of a job. */
 export const uploadUrl = (uploadId: string) => `/api/uploads/${uploadId}`;
+
+/** A part's separate pieces (bodies). They never change for a file, so ask once. */
+export const piecesQuery = (partId: string) => ({
+  queryKey: ["parts", "pieces", partId] as const,
+  queryFn: ({ signal }: { signal?: AbortSignal }) => request<PartPieces>(`/parts/${encodeURIComponent(partId)}/pieces`, { signal }),
+  staleTime: Infinity,
+  retry: false,
+});
+
+export const usePieces = (partId: string | null | undefined) => useQuery({ ...piecesQuery(partId ?? ""), enabled: Boolean(partId) });
+
+/** After a split or a join, everything that shows jobs and plates is out of date. */
+const afterPieces = (client: QueryClient) =>
+  Promise.all([client.invalidateQueries({ queryKey: ["jobs"] }), client.invalidateQueries({ queryKey: keys.queue }), client.invalidateQueries({ queryKey: ["plates"] })]);
+
+/** Split to objects: each piece becomes a part of the same print, and the whole is retired. Splitting again reuses the same pieces. */
+export async function splitPart(client: QueryClient, partId: string): Promise<SplitResult> {
+  const result = await request<SplitResult>(`/parts/${encodeURIComponent(partId)}/split`, { method: "POST" });
+  client.setQueryData(keys.job(result.job.code), result.job);
+  void afterPieces(client);
+  return result;
+}
+
+/** Undo a split: the pieces are retired and the whole is back. `partId` is the whole. */
+export async function joinPart(client: QueryClient, partId: string): Promise<JoinResult> {
+  const result = await request<JoinResult>(`/parts/${encodeURIComponent(partId)}/join`, { method: "POST" });
+  client.setQueryData(keys.job(result.job.code), result.job);
+  void afterPieces(client);
+  return result;
+}
 
 /** Save the picture the 3D view took of a part, in its colour. */
 export const savePartPicture = (partId: string, png: Blob) => request<{ ok: true }>(`/parts/${partId}/picture`, { method: "PUT", body: png });

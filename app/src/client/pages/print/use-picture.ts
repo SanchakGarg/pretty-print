@@ -16,6 +16,8 @@ export function useLocalPicture(url: string, format: ModelFormat, colour: string
   const [broken, setBroken] = useState<string | null>(null);
 
   useEffect(() => {
+    // Nothing to draw yet: a STEP file waits for the server's mesh.
+    if (!url) return;
     let live = true;
     let made: string | null = null;
     (async () => {

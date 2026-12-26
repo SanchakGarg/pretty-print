@@ -64,10 +64,11 @@ type Chosen = { offer: PartOffer; jobTitle: string; count: number };
 function Offers({ material, colourName, anyColour, known, onBuilder, onAdd, onClose, thumbOf, draw, onUpload }: Props) {
   const [q, setQ] = useState("");
   const files = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<string | false>(false);
   const upload = async (picked: File[]) => {
     if (!onUpload || !picked.length) return;
-    setUploading(true);
+    // A STEP file is made into a mesh on the server, which takes a while: say so.
+    setUploading(picked.some((f) => /\.(step|stp)$/i.test(f.name)) ? "Making meshes" : "Uploading");
     try {
       if (await onUpload(picked)) onClose();
     } finally {
@@ -139,7 +140,7 @@ function Offers({ material, colourName, anyColour, known, onBuilder, onAdd, onCl
         {onUpload && (
           <>
             <FileInput ref={files} onFiles={(picked) => void upload(picked)} />
-            <Button kind="ghost" icon="upload" busy={uploading && "Uploading"} onClick={() => files.current?.click()}>
+            <Button kind="ghost" icon="upload" busy={uploading} onClick={() => files.current?.click()}>
               Upload files
             </Button>
           </>

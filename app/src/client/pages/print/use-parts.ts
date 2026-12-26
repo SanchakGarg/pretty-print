@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { uploadFile } from "@client/lib/api";
+import { uploadFile, uploadUrl } from "@client/lib/api";
 import type { Size3, Upload } from "@shared/api";
 import { FILAMENTS, choosableColour, choosableFilament } from "@shared/filaments";
 import type { ModelFormat } from "@shared/geometry/types";
 
-import { formatOf } from "./words";
+import { kindOf } from "./words";
 
 /** The most files one print may have. The server says the same. */
 export const MAX_PARTS = 20;
@@ -15,8 +15,13 @@ export type Draft = {
   key: string;
   file: File;
   format: ModelFormat;
-  /** The file itself, to draw it without downloading it back. */
+  /**
+   * The file itself, to draw it without downloading it back. A STEP file can't be drawn here: it has
+   * none ("") until the server has made a mesh of it, then the server's copy.
+   */
   url: string;
+  /** A STEP file: the server makes a mesh (a 3MF) of it once it is up, which takes a while. */
+  step: boolean;
   /** How much has gone up, 0 to 1. */
   fraction: number;
   upload: Upload | null;
@@ -37,11 +42,15 @@ export type Draft = {
   problem: string | null;
 };
 
+/** A STEP file is all up, and the server is making a mesh of it: its answer comes once that is done. */
+export const makingMesh = (d: Pick<Draft, "step" | "upload" | "failed" | "fraction">) => d.step && !d.upload && !d.failed && d.fraction >= 1;
+
 export type DraftChange = Partial<Pick<Draft, "quantity" | "material" | "colourName" | "weight" | "size" | "picture" | "broken" | "problem">>;
 
 /** Let go of a file still on this computer: its object URL and the model read from it. */
 export function forget({ url, format }: Pick<Draft, "url" | "format">) {
-  URL.revokeObjectURL(url);
+  if (!url) return;
+  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
   // Loaded already by whoever drew it; imported here so the page itself stays light.
   void import("@shared/geometry/load").then(({ evictModel }) => evictModel(url, format));
 }
@@ -72,7 +81,8 @@ export function useParts() {
         (upload) => {
           if (control.signal.aborted) return;
           controls.current.delete(key);
-          patch(key, { upload, fraction: 1 });
+          // A STEP file is drawn from the mesh the server made of it.
+          patch(key, { upload, fraction: 1, ...(upload.source ? { url: uploadUrl(upload.id), format: upload.format } : {}) });
         },
         (error: Error) => {
           if (control.signal.aborted) return;
@@ -91,8 +101,8 @@ export function useParts() {
       const room = MAX_PARTS - drafts.length;
       const fresh: Draft[] = [];
       for (const file of files) {
-        const format = formatOf(file.name);
-        if (!format) problems.push(`${file.name} is not an STL or 3MF file.`);
+        const kind = kindOf(file.name);
+        if (!kind) problems.push(`${file.name} is not an STL, 3MF or STEP file.`);
         else if (file.size === 0) problems.push(`${file.name} is empty. Export it again.`);
         else if (fresh.length >= room) {
           problems.push(`One print takes ${MAX_PARTS} files at most.`);
@@ -102,8 +112,9 @@ export function useParts() {
           fresh.push({
             key: `d${made}`,
             file,
-            format,
-            url: URL.createObjectURL(file),
+            format: kind === "step" ? "3mf" : kind,
+            url: kind === "step" ? "" : URL.createObjectURL(file),
+            step: kind === "step",
             fraction: 0,
             upload: null,
             failed: null,

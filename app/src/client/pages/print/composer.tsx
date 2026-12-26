@@ -19,7 +19,7 @@ import { PartStrip } from "./part-strip";
 import { PartWork } from "./part-work";
 import { PartStage } from "./stage";
 import { keepPicture } from "./use-picture";
-import { forget, useParts, type Draft } from "./use-parts";
+import { forget, makingMesh, useParts, type Draft } from "./use-parts";
 import { nameFrom, plural } from "./words";
 import "./print.css";
 
@@ -34,6 +34,8 @@ function whyNot(drafts: Draft[], title: string): { text: string; key?: string } 
   const noColour = drafts.find((d) => !choosableColour(d.material, d.colourName));
   if (noColour) return { text: one ? "Pick a colour." : `Pick a colour for ${noColour.file.name}.`, key: noColour.key };
   if (!title.trim()) return { text: "Give the print a name." };
+  const meshing = drafts.filter(makingMesh).length;
+  if (meshing && drafts.every((d) => d.upload || makingMesh(d))) return { text: meshing === 1 ? "Waiting for the STEP file to become a mesh." : `Waiting for ${meshing} STEP files to become meshes.` };
   const going = drafts.filter((d) => !d.upload).length;
   if (going) return { text: going === 1 ? "Waiting for the upload to finish." : `Waiting for ${going} uploads to finish.` };
   return null;

@@ -57,7 +57,7 @@ export function FileInput({ ref, onFiles }: { ref: Ref<HTMLInputElement>; onFile
       ref={ref}
       type="file"
       multiple
-      accept=".stl,.3mf"
+      accept=".stl,.3mf,.step,.stp"
       className="hidden"
       tabIndex={-1}
       aria-hidden
@@ -82,7 +82,7 @@ export function DropZone({ over, disabled, error, onBrowse }: { over: boolean; d
     <div className="flex flex-col items-center gap-1.5 px-2 pb-6 pt-8 text-center sm:pb-8 sm:pt-12">
       <span className="font-hand block text-[1.6rem] font-bold leading-tight text-text sm:text-[1.85rem]">{over ? "Let go to add them" : "Drop your files here"}</span>
       <span id="drop-what" className="block text-[0.95rem] text-quiet">
-        STL or 3MF, anywhere on this page. Several at once is fine.
+        STL, 3MF or STEP, anywhere on this page. Several at once is fine.
       </span>
       <Button kind="main" icon="upload" onClick={onBrowse} disabled={disabled} aria-describedby={error ? "drop-error" : "drop-what"} className={`mt-4 ${over ? "invisible" : ""}`}>
         Choose files

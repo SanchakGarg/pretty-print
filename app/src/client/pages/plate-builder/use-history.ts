@@ -80,6 +80,10 @@ export function useHistory(start: () => Record<string, Layout>) {
   const canRedo = (tab: string) => Boolean(lines[tab]?.future.length);
   /** How many steps back undo can go: a mark to stop at. */
   const depth = (tab: string) => lines[tab]?.past.length ?? 0;
+  /** The layout undo would go back to, or null: to ask the server first when it crosses a split. */
+  const peekUndo = (tab: string): Layout | null => lines[tab]?.past.at(-1) ?? null;
+  /** The layout redo would go forward to, or null. */
+  const peekRedo = (tab: string): Layout | null => lines[tab]?.future[0] ?? null;
 
-  return { layouts, change, replace, replaceAll, put, undo, redo, canUndo, canRedo, depth };
+  return { layouts, change, replace, replaceAll, put, undo, redo, canUndo, canRedo, depth, peekUndo, peekRedo };
 }

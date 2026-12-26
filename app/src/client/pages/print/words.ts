@@ -4,7 +4,7 @@ import type { ModelFormat } from "@shared/geometry/types";
 /** "monitor_arm-hook_v3.stl" becomes "Monitor arm hook v3". */
 export function nameFrom(file: string) {
   const name = file
-    .replace(/\.(stl|3mf)$/i, "")
+    .replace(/\.(stl|3mf|step|stp)$/i, "")
     .replace(/[_\-.\s]+/g, " ")
     .trim()
     .slice(0, 120);
@@ -12,6 +12,9 @@ export function nameFrom(file: string) {
 }
 
 export const formatOf = (name: string): ModelFormat | null => (/\.stl$/i.test(name) ? "stl" : /\.3mf$/i.test(name) ? "3mf" : null);
+
+/** What kind of file it is by its name: a mesh (STL, 3MF), or a STEP the server turns into one. */
+export const kindOf = (name: string): ModelFormat | "step" | null => formatOf(name) ?? (/\.(step|stp)$/i.test(name) ? "step" : null);
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

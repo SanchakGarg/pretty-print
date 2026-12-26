@@ -35,6 +35,9 @@ export function objectMenu(
     /** The slicer's Auto orient on these objects. */
     onOrient?: () => void;
     orientOff?: string | null;
+    /** Split to objects: only for one object whose file has several pieces. */
+    onSplit?: () => void;
+    splitOff?: string | null;
   },
 ): MenuEntry[] {
   if (count < 1) return [];
@@ -44,6 +47,7 @@ export function objectMenu(
     ...(one ? TOOLS.map((t): MenuEntry => ({ label: t.label, icon: t.icon, keys: t.shortcut, onSelect: () => o.onTool(t.tool), disabled: o.toolWhy?.(t.tool) ?? false })) : []),
     ...(one ? [{ kind: "separator" } as const] : []),
     ...(o.tools && o.onOrient ? [{ label: `Auto orient${many}`, icon: "sparkle", keys: "O", onSelect: o.onOrient, disabled: o.orientOff ?? false } satisfies MenuEntry] : []),
+    ...(count === 1 && o.tools && o.onSplit ? [{ label: "Split to objects", icon: "split", onSelect: o.onSplit, disabled: o.splitOff ?? false } satisfies MenuEntry] : []),
     ...(o.tools ? [{ label: `${CLONE.label}${many}`, icon: CLONE.icon, keys: CLONE.shortcut, onSelect: o.onClone, disabled: o.cloneWhy ?? false } satisfies MenuEntry] : []),
     { label: `${REMOVE.label}${many}`, icon: REMOVE.icon, danger: true, keys: o.keys.remove, onSelect: o.onRemove },
   ];
