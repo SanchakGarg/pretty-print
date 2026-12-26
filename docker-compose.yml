@@ -90,6 +90,9 @@ services:
       APP_URL: ${APP_URL:-}
       ZITADEL_ADMIN_ROLE: ${ZITADEL_ADMIN_ROLE:-}
       ZITADEL_MAKER_ROLE: ${ZITADEL_MAKER_ROLE:-}
+      # Lets Settings > Roles change grants in Zitadel (a service user's token). Empty: the Roles tab is read-only.
+      ZITADEL_SERVICE_TOKEN: ${ZITADEL_SERVICE_TOKEN:-}
+      ZITADEL_ORG_ID: ${ZITADEL_ORG_ID:-}
     volumes:
       - appdata:/data
       - models:/models

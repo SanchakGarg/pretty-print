@@ -1,3 +1,5 @@
+import fs from "node:fs";
+
 /*
  * Which sign-in this install uses, from its settings alone.
  *
@@ -61,3 +63,22 @@ export const ADMIN_ROLE = () => value(process.env, "ZITADEL_ADMIN_ROLE") || "adm
 
 /** The role key in the Zitadel project that makes someone a maker: they get the Slicer and print their own plates. */
 export const MAKER_ROLE = () => value(process.env, "ZITADEL_MAKER_ROLE") || "maker";
+
+/**
+ * A Zitadel service user's token (PAT), so Pretty Print can change role grants.
+ * `ZITADEL_SERVICE_TOKEN`, or `ZITADEL_SERVICE_TOKEN_FILE` naming a file that holds it. Empty when neither is set.
+ */
+export function zitadelServiceToken(env: NodeJS.ProcessEnv = process.env): string {
+  const direct = value(env, "ZITADEL_SERVICE_TOKEN");
+  if (direct) return direct;
+  const file = value(env, "ZITADEL_SERVICE_TOKEN_FILE");
+  if (!file) return "";
+  try {
+    return fs.readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** The Zitadel organisation the grants live in, when the token's own default is not it. Optional. */
+export const zitadelOrgId = (env: NodeJS.ProcessEnv = process.env) => value(env, "ZITADEL_ORG_ID");

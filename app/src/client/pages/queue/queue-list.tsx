@@ -31,13 +31,13 @@ const CSS = `
   .ppq-flash[data-again="1"] { animation-name: ppq-flash-1; }
 }`;
 
-export function QueueList({ lane, lines, meId, flash }: { lane: Lane; lines: Line[]; meId: string; flash: { key: string; n: number } | null }) {
+export function QueueList({ lane, lines, meSeed, flash }: { lane: Lane; lines: Line[]; meSeed: string; flash: { key: string; n: number } | null }) {
   return (
     <Card className="overflow-hidden">
       <style>{CSS}</style>
       <ol className="m-0 grid list-none gap-px bg-rule/70 p-0">
         {lines.map((line) => (
-          <Row key={line.key} lane={lane} line={line} meId={meId} flash={flash} />
+          <Row key={line.key} lane={lane} line={line} meSeed={meSeed} flash={flash} />
         ))}
       </ol>
     </Card>
@@ -51,7 +51,7 @@ export const lineMenu = (line: Pick<Line, "code" | "mine">): MenuEntry[] => [
   { kind: "copy", label: `Copy ${line.code}`, icon: "copy", text: line.code },
 ];
 
-function Row({ lane, line, meId, flash }: { lane: Lane; line: Line; meId: string; flash: { key: string; n: number } | null }) {
+function Row({ lane, line, meSeed, flash }: { lane: Lane; line: Line; meSeed: string; flash: { key: string; n: number } | null }) {
   const flashing = flash?.key === line.key;
   const menu = useContextMenu(() => lineMenu(line), { label: line.code });
   return (
@@ -76,7 +76,7 @@ function Row({ lane, line, meId, flash }: { lane: Lane; line: Line; meId: string
       )}
       {line.mine && (
         <span className="flex flex-none items-center gap-1.5">
-          <Creature seed={meId} size={24} pose={flashing ? "cheer" : "idle"} still={!flashing} />
+          <Creature seed={meSeed} size={24} pose={flashing ? "cheer" : "idle"} still={!flashing} />
           <Tag tone="flame">You</Tag>
         </span>
       )}

@@ -33,7 +33,7 @@ export const partUrls = (part: Pick<JobPart, "id" | "thumbPath">) => ({
   meshUrl: `/api/parts/${part.id}/mesh`,
 });
 
-export const personOf = (u: Pick<User, "id" | "code" | "name">): Person => ({ id: u.id, code: u.code, name: u.name });
+export const personOf = (u: Pick<User, "id" | "code" | "name" | "avatarSeed">): Person => ({ id: u.id, code: u.code, name: u.name, avatar: u.avatarSeed ?? u.id });
 
 /** Copies of a part that count: none once an admin has rejected the file. */
 export const liveQuantity = (part: Pick<JobPart, "quantity" | "rejectedAt">) => (part.rejectedAt ? 0 : part.quantity);
@@ -58,7 +58,7 @@ export type LoadedJob = { job: Job; owner: Person; parts: Array<JobPart & { obje
  */
 export async function loadJobs(where?: SQL): Promise<LoadedJob[]> {
   const rows = await db
-    .select({ job: jobs, owner: { id: users.id, code: users.code, name: users.name } })
+    .select({ job: jobs, owner: { id: users.id, code: users.code, name: users.name, avatarSeed: users.avatarSeed } })
     .from(jobs)
     .innerJoin(users, eq(users.id, jobs.ownerId))
     .where(where);
@@ -99,7 +99,7 @@ export async function loadJobs(where?: SQL): Promise<LoadedJob[]> {
     if (!list) partsOf.set(p.jobId, (list = []));
     list.push({ ...p, objects: objectsOf.get(p.id) ?? [] });
   }
-  return rows.map((r) => ({ job: r.job, owner: r.owner, parts: partsOf.get(r.job.id) ?? [] }));
+  return rows.map((r) => ({ job: r.job, owner: personOf(r.owner), parts: partsOf.get(r.job.id) ?? [] }));
 }
 
 /**

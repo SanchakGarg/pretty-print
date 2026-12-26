@@ -55,7 +55,7 @@ function job(code: string, state: JobView["state"], parts: PartView[], o: Partia
     state,
     status: "queued",
     remarks: null,
-    owner: { id: `u-${code}`, code: "U-AAAA", name: "Ada Lovelace" },
+    owner: { id: `u-${code}`, code: "U-AAAA", name: "Ada Lovelace", avatar: `u-${code}` },
     parts,
     counts: { printed: 0, printing: 0, planned: 0, waiting: 0, total: 0 },
     place: null,
@@ -133,7 +133,7 @@ describe("the jobs on offer", () => {
 describe("searching the offers", () => {
   const list = offerJobs([
     job("J-GEARS", "active", [part("J-GEARS", 1, { waiting: 1 }, { modelName: "gear.stl" }), part("J-GEARS", 2, { waiting: 1 }, { modelName: "axle.stl" })], { title: "Gearbox" }),
-    job("J-VASE1", "done", [part("J-VASE1", 1, { printed: 1 }, { modelName: "vase.stl" })], { title: "Vase", owner: { id: "u2", code: "U-BBBB", name: "Grace Hopper" } }),
+    job("J-VASE1", "done", [part("J-VASE1", 1, { printed: 1 }, { modelName: "vase.stl" })], { title: "Vase", owner: { id: "u2", code: "U-BBBB", name: "Grace Hopper", avatar: "u2" } }),
   ]);
   it("keeps every part of a job whose title or owner matches", () => {
     expect(searchOffers(list, "gearbox").map((j) => j.parts.length)).toEqual([2]);

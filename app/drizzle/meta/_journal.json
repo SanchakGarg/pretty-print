@@ -155,6 +155,13 @@
       "when": 1798210108154,
       "tag": "0021_plate_filaments",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798290341898,
+      "tag": "0022_thin_miss_america",
+      "breakpoints": true
     }
   ]
 }

@@ -11,7 +11,7 @@ const item = (o: Partial<PlateItemView> = {}): PlateItemView => ({
   jobCode: "J-7K3QX",
   jobTitle: "Gearbox",
   modelName: "gear.stl",
-  owner: { id: "u1", code: "U-AAAA", name: "Ada Lovelace" },
+  owner: { id: "u1", code: "U-AAAA", name: "Ada Lovelace", avatar: "u1" },
   copies: 2,
   extras: 0,
   quantity: 2,
@@ -37,7 +37,7 @@ const plate = (o: Partial<PlateView> & { status?: PlateStatus } = {}): PlateView
 const none: PlateFilters = { q: "", material: null, colour: null, printer: null };
 
 describe("plate search", () => {
-  const p = plate({ name: "Friday gears", items: [item(), item({ partCode: "J-9ZZZZ-2", jobTitle: "Vase", owner: { id: "u2", code: "U-BBBB", name: "Grace Hopper" } })] });
+  const p = plate({ name: "Friday gears", items: [item(), item({ partCode: "J-9ZZZZ-2", jobTitle: "Vase", owner: { id: "u2", code: "U-BBBB", name: "Grace Hopper", avatar: "u2" } })] });
   it("finds a plate by its name or code", () => {
     expect(plateMatches(p, { ...none, q: "friday" })).toBe(true);
     expect(plateMatches(p, { ...none, q: "p-4hd2q" })).toBe(true);

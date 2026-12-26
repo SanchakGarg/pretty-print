@@ -7,8 +7,10 @@ import { db } from "@server/db";
 import { jobParts, jobs, plateObjects, plates, printRuns, printers, users, type PrintRun } from "@server/db/schema";
 import { cloudAccounts, cloudSignIn, cloudSignInWithCode, cloudSignOut, importBambuCloud, importKindOf, importMoonraker, importedCounts, printerByCode } from "@server/history/import";
 import { HttpError, adminOnly, body, notFound, sendFile, uuidParam, viewer } from "@server/http";
+import { personOf } from "@server/jobs";
 import { pictureFile, pictureOf } from "@server/history/pictures";
 import { RUN_STATUSES, type HistoryPage, type HistoryStats, type CloudSignInState, type ImportInfo, type RunAlert, type RunDetail, type RunStatus, type RunView } from "@shared/history";
+import type { Person } from "@shared/api";
 import { COLOUR_FAMILY_IDS, familyOf } from "@shared/colour-family";
 import { MAKERSPACE_ZONE, addDays, bucketSizeFor, dayIn, fillBuckets, gramsByType, noCounts, successRate } from "@shared/history-stats";
 
@@ -76,25 +78,25 @@ function whereOf(f: Filters) {
 
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, "\\$&");
 
-type Row = { run: PrintRun; printer: { code: string; name: string }; plateCode: string | null; sender: { id: string; code: string; name: string } | null };
+type Row = { run: PrintRun; printer: { code: string; name: string }; plateCode: string | null; sender: { id: string; code: string; name: string; avatarSeed: string | null } | null };
 
 const senders = alias(users, "senders");
 
 async function peopleOf(plateIds: string[]) {
-  const byPlate = new Map<string, Array<{ id: string; code: string; name: string }>>();
+  const byPlate = new Map<string, Person[]>();
   if (!plateIds.length) return byPlate;
   const rows = await db
-    .selectDistinct({ plateId: plateObjects.plateId, id: users.id, code: users.code, name: users.name })
+    .selectDistinct({ plateId: plateObjects.plateId, id: users.id, code: users.code, name: users.name, avatarSeed: users.avatarSeed })
     .from(plateObjects)
     .innerJoin(jobParts, eq(jobParts.id, plateObjects.partId))
     .innerJoin(jobs, eq(jobs.id, jobParts.jobId))
     .innerJoin(users, eq(users.id, jobs.ownerId))
     .where(inArray(plateObjects.plateId, plateIds));
-  for (const r of rows) byPlate.set(r.plateId, [...(byPlate.get(r.plateId) ?? []), { id: r.id, code: r.code, name: r.name }]);
+  for (const r of rows) byPlate.set(r.plateId, [...(byPlate.get(r.plateId) ?? []), personOf(r)]);
   return byPlate;
 }
 
-export function toRunView(row: Row, people: Array<{ id: string; code: string; name: string }>): RunView {
+export function toRunView(row: Row, people: Person[]): RunView {
   const r = row.run;
   return {
     id: r.id,
@@ -103,7 +105,7 @@ export function toRunView(row: Row, people: Array<{ id: string; code: string; na
     plateCode: row.plateCode,
     file: r.file,
     people,
-    sentBy: row.sender,
+    sentBy: row.sender ? personOf(row.sender) : null,
     printer: row.printer,
     filaments: r.filaments,
     gramsEstimated: r.gramsEstimated,
@@ -122,7 +124,7 @@ export function toRunView(row: Row, people: Array<{ id: string; code: string; na
 
 const select = () =>
   db
-    .select({ run: printRuns, printer: { code: printers.code, name: printers.name }, plateCode: plates.code, sender: { id: senders.id, code: senders.code, name: senders.name } })
+    .select({ run: printRuns, printer: { code: printers.code, name: printers.name }, plateCode: plates.code, sender: { id: senders.id, code: senders.code, name: senders.name, avatarSeed: senders.avatarSeed } })
     .from(printRuns)
     .innerJoin(printers, eq(printers.id, printRuns.printerId))
     .leftJoin(plates, eq(plates.id, printRuns.plateId))

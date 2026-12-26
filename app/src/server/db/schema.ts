@@ -38,6 +38,8 @@ export const users = pgTable("users", {
   role: userRole("role").notNull().default("member"),
   /** Whether their pixel creature walks around the page. */
   buddyOn: boolean("buddy_on").notNull().default(true),
+  /** The seed of their chosen creature; null until they redo it (then it is the user id). Set once. */
+  avatarSeed: text("avatar_seed"),
   demo: boolean("demo").notNull().default(false),
   createdAt: created(),
 });

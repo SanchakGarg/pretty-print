@@ -226,7 +226,7 @@ function job(code: string, state: JobView["state"], parts: PartView[]): JobView 
     waiting: 0,
     total: 0,
   });
-  return { id: code, code, title: `Print ${code}`, note: "", state, status: "queued", remarks: null, owner: { id: "u", code: "U-AAAA", name: "Ada" }, parts, counts, place: null, plates: [], grams: null, demo: false, createdAt: "", updatedAt: "", doneAt: null };
+  return { id: code, code, title: `Print ${code}`, note: "", state, status: "queued", remarks: null, owner: { id: "u", code: "U-AAAA", name: "Ada", avatar: "u" }, parts, counts, place: null, plates: [], grams: null, demo: false, createdAt: "", updatedAt: "", doneAt: null };
 }
 
 const jobActions = () => ({ open: vi.fn(), approve: vi.fn(), reject: vi.fn(), pick: vi.fn() });

@@ -35,14 +35,14 @@ import type { Doing } from "./printers/words";
  * page, to review side by side. Nothing here talks to the server.
  */
 
-const ME: ShellUser = { id: "0193f2a1-7c3e-7b10-9d2a-3f6c1e8b4a21", code: "U-7K3Q", name: "Aarav Mehta", role: "admin" };
+const ME: ShellUser = { id: "0193f2a1-7c3e-7b10-9d2a-3f6c1e8b4a21", code: "U-7K3Q", name: "Aarav Mehta", role: "admin", avatar: "0193f2a1-7c3e-7b10-9d2a-3f6c1e8b4a21" };
 
 const SEEDS = ["U-7K3Q", "U-2HXM", "U-9PLD", "U-4RTA", "U-0BCE", "U-6WQZ", "U-1MNS", "U-8YKF", "U-3JGV", "U-5DUH", "U-QX12", "U-ZZ90", "U-K4P8", "U-T7RE", "U-AA01", "U-MOCH"];
 
 type Row = {
   code: string;
   title: string;
-  owner: { id: string; name: string };
+  owner: { id: string; name: string; avatar: string };
   parts: Array<{ id: string; n: number; title: string; material: string; colourName: string; colourHex: string; quantity: number; counts: Counts }>;
   status: JobStatus;
   grams: number;
@@ -57,12 +57,12 @@ const part = (id: string, n: number, title: string, material: string, colourName
 };
 
 const ROWS: Row[] = [
-  { code: "J-7K3QX", title: "Robot arm gripper", owner: { id: "U-2HXM", name: "Diya Kapoor" }, status: "queued", grams: 84, submitted: "2 h ago", plates: [], parts: [part("p1", 1, "gripper-left.stl", "PETG", "Black", 2), part("p2", 2, "gripper-right.stl", "PETG", "Black", 2), part("p3", 3, "servo-mount.stl", "PLA", "Orange", 1)] },
-  { code: "J-4RT2M", title: "Desk cable clips", owner: { id: "U-9PLD", name: "Kabir Rao" }, status: "partly_printed", grams: 36, submitted: "yesterday", plates: ["P-3H7KD", "P-9QX2A"], parts: [part("p4", 1, "clip.stl", "PLA", "White", 10, { printed: 6, planned: 4 })] },
-  { code: "J-9WQ1Z", title: "Phone stand v3", owner: { id: "U-4RTA", name: "Meera Iyer" }, status: "printing", grams: 52, submitted: "3 d ago", plates: ["P-2MK8C"], parts: [part("p5", 1, "stand.stl", "PLA", "Blue", 1, { printing: 1 })] },
-  { code: "J-1BC7E", title: "Drone frame arms", owner: { id: "U-0BCE", name: "Rohan Das" }, status: "partly_planned", grams: 120, submitted: "4 d ago", plates: ["P-5TT3R"], parts: [part("p6", 1, "arm.stl", "PETG", "Red", 4, { planned: 2 }), part("p7", 2, "body.stl", "PETG", "Grey", 1)] },
-  { code: "J-6MNS0", title: "Gear set for clock", owner: { id: "U-6WQZ", name: "Ananya Sen" }, status: "done", grams: 64, submitted: "1 w ago", plates: ["P-8YK2F"], parts: [part("p8", 1, "gear-40t.stl", "PLA", "Yellow", 3, { printed: 3 })] },
-  { code: "J-3JGV8", title: "Bike light mount", owner: { id: "U-1MNS", name: "Ishaan Joshi" }, status: "rejected", grams: 18, submitted: "1 w ago", plates: [], parts: [part("p9", 1, "mount.stl", "ABS", "Black", 1)] },
+  { code: "J-7K3QX", title: "Robot arm gripper", owner: { id: "U-2HXM", name: "Diya Kapoor", avatar: "U-2HXM" }, status: "queued", grams: 84, submitted: "2 h ago", plates: [], parts: [part("p1", 1, "gripper-left.stl", "PETG", "Black", 2), part("p2", 2, "gripper-right.stl", "PETG", "Black", 2), part("p3", 3, "servo-mount.stl", "PLA", "Orange", 1)] },
+  { code: "J-4RT2M", title: "Desk cable clips", owner: { id: "U-9PLD", name: "Kabir Rao", avatar: "U-9PLD" }, status: "partly_printed", grams: 36, submitted: "yesterday", plates: ["P-3H7KD", "P-9QX2A"], parts: [part("p4", 1, "clip.stl", "PLA", "White", 10, { printed: 6, planned: 4 })] },
+  { code: "J-9WQ1Z", title: "Phone stand v3", owner: { id: "U-4RTA", name: "Meera Iyer", avatar: "U-4RTA" }, status: "printing", grams: 52, submitted: "3 d ago", plates: ["P-2MK8C"], parts: [part("p5", 1, "stand.stl", "PLA", "Blue", 1, { printing: 1 })] },
+  { code: "J-1BC7E", title: "Drone frame arms", owner: { id: "U-0BCE", name: "Rohan Das", avatar: "U-0BCE" }, status: "partly_planned", grams: 120, submitted: "4 d ago", plates: ["P-5TT3R"], parts: [part("p6", 1, "arm.stl", "PETG", "Red", 4, { planned: 2 }), part("p7", 2, "body.stl", "PETG", "Grey", 1)] },
+  { code: "J-6MNS0", title: "Gear set for clock", owner: { id: "U-6WQZ", name: "Ananya Sen", avatar: "U-6WQZ" }, status: "done", grams: 64, submitted: "1 w ago", plates: ["P-8YK2F"], parts: [part("p8", 1, "gear-40t.stl", "PLA", "Yellow", 3, { printed: 3 })] },
+  { code: "J-3JGV8", title: "Bike light mount", owner: { id: "U-1MNS", name: "Ishaan Joshi", avatar: "U-1MNS" }, status: "rejected", grams: 18, submitted: "1 w ago", plates: [], parts: [part("p9", 1, "mount.stl", "ABS", "Black", 1)] },
 ];
 
 const COUNT_EXAMPLES: Array<[string, Counts]> = [
@@ -239,6 +239,7 @@ export default function Kit() {
 
   // Table state: picked parts by id, open rows, sort.
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [kitPage, setKitPage] = useState(5);
   const [open, setOpen] = useState<Set<string>>(new Set(["J-7K3QX"]));
   const [sort, setSort] = useState<Sort>({ key: "submitted", dir: "desc" });
   const jobChecked = (r: Row): Checked => {
@@ -264,7 +265,7 @@ export default function Kit() {
       sort: "owner",
       cell: (r) => (
         <span className="flex items-center gap-2 whitespace-nowrap">
-          <Creature seed={r.owner.id} size={24} still />
+          <Creature seed={r.owner.avatar} size={24} still />
           {r.owner.name}
         </span>
       ),
@@ -599,7 +600,7 @@ export default function Kit() {
                 {mine && (
                   <span className="flex items-center gap-2">
                     <Tag tone="flame">You</Tag>
-                    <Creature seed={me.id} size={24} still />
+                    <Creature seed={me.avatar} size={24} still />
                   </span>
                 )}
               </div>
@@ -662,7 +663,8 @@ export default function Kit() {
               }))
             }
           />
-          <Pager page={1} pages={2} total={70} onPage={() => {}} />
+          <Pager page={kitPage} pages={20} total={986} onPage={setKitPage} />
+          <Pager page={2} pages={3} total={120} onPage={() => {}} summary="51–100 of 120 prints" />
           <SelectionBar
             count={picked.size}
             summary={
@@ -804,7 +806,7 @@ export default function Kit() {
           <div className="mt-4 flex items-end gap-4">
             {[24, 32, 48, 72, 96].map((s) => (
               <div key={s} className="flex flex-col items-center gap-1 text-[0.74rem] text-quiet">
-                <Creature seed={me.id} size={s} />
+                <Creature seed={me.avatar} size={s} />
                 {s}px
               </div>
             ))}
@@ -887,7 +889,7 @@ export default function Kit() {
         {drawer && (
           <div className="flex flex-col gap-6">
             <div className="flex items-center gap-3">
-              <Creature seed={drawer.owner.id} size={48} />
+              <Creature seed={drawer.owner.avatar} size={48} />
               <div>
                 <div className="font-semibold">{drawer.owner.name}</div>
                 <div className="text-[0.86rem] text-quiet">sent {drawer.submitted}</div>

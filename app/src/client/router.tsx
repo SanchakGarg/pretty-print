@@ -6,6 +6,7 @@ import { ButtonLink } from "@client/ui/button";
 import { ContextMenuProvider } from "@client/ui/context-menu";
 import { EmptyState } from "@client/ui/scene/empty-state";
 import { AppShell, Page } from "@client/ui/shell";
+import type { Me } from "@shared/api";
 import { canSlice } from "@shared/roles";
 
 function Root() {
@@ -28,13 +29,13 @@ function Waiting() {
   );
 }
 
-/** Everything behind sign-in: the sidebar shell around the page. */
-function SignedIn() {
+/**
+ * The sign-in checks every signed-in page shares: no session goes to
+ * sign-in (and comes back after), a broken server says so, and nothing
+ * shows until we know who you are.
+ */
+function RequireMe({ children }: { children: (me: Me) => ReactNode }) {
   const me = useMe();
-  const queue = useQueue();
-  // Admins see how many prints wait for review: the same number as the In review tab.
-  const review = useJobs({ scope: "all", status: "in_review" }, { enabled: me.data?.role === "admin" });
-  const signOut = useSignOut();
   const where = useLocation();
 
   if (me.error instanceof RequestError && me.error.status === 401) {
@@ -51,24 +52,49 @@ function SignedIn() {
     );
   }
   if (!me.data) return <Waiting />;
+  return children(me.data);
+}
 
+function Loading() {
+  return (
+    <div className="grid min-h-[60dvh] place-items-center">
+      <EmptyState art="loading" title="Loading" />
+    </div>
+  );
+}
+
+/** Everything behind sign-in: the sidebar shell around the page. */
+function SignedIn() {
+  return <RequireMe>{(me) => <SidebarFrame me={me} />}</RequireMe>;
+}
+
+function SidebarFrame({ me }: { me: Me }) {
+  const queue = useQueue();
+  // Admins see how many prints wait for review: the same number as the In review tab.
+  const review = useJobs({ scope: "all", status: "in_review" }, { enabled: me.role === "admin" });
+  const signOut = useSignOut();
   const inQueue = queue.data?.stats.inQueue ?? null;
   return (
-    <AppShell
-      me={me.data}
-      counts={{ queue: inQueue, review: review.data?.counts.in_review ?? null }}
-      onLogout={() => signOut.mutate()}
-    >
-      <Suspense
-        fallback={
-          <div className="grid min-h-[60dvh] place-items-center">
-            <EmptyState art="loading" title="Loading" />
-          </div>
-        }
-      >
+    <AppShell me={me} counts={{ queue: inQueue, review: review.data?.counts.in_review ?? null }} onLogout={() => signOut.mutate()}>
+      <Suspense fallback={<Loading />}>
         <Outlet />
       </Suspense>
     </AppShell>
+  );
+}
+
+/** Your settings: a page of its own over the whole screen, no sidebar. */
+function SettingsRoot() {
+  return (
+    <RequireMe>
+      {(me) => (
+        <SettingsShell me={me}>
+          <Suspense fallback={<Loading />}>
+            <Outlet />
+          </Suspense>
+        </SettingsShell>
+      )}
+    </RequireMe>
   );
 }
 
@@ -119,6 +145,9 @@ const PrinterPage = lazy(() => import("@client/pages/printer"));
 const History = lazy(() => import("@client/pages/history"));
 const Settings = lazy(() => import("@client/pages/settings"));
 const Kit = lazy(() => import("@client/pages/kit"));
+const SettingsShell = lazy(() => import("@client/pages/account-settings"));
+const AccountProfile = lazy(() => import("@client/pages/account-settings/profile"));
+const AccountRoles = lazy(() => import("@client/pages/account-settings/roles"));
 const Slicer = lazy(() => import("@client/pages/slicer"));
 
 export const router = createBrowserRouter([
@@ -126,6 +155,15 @@ export const router = createBrowserRouter([
     element: <Root />,
     children: [
       { path: SIGN_IN_PATH, element: <SignIn /> },
+      {
+        // Your account (and, for admins, who can do what): full screen, kept apart from the printer settings.
+        element: <SettingsRoot />,
+        children: [
+          { path: "/settings", element: <Navigate to="/settings/profile" replace /> },
+          { path: "/settings/profile", element: <AccountProfile /> },
+          { element: <AdminOnly />, children: [{ path: "/settings/roles", element: <AccountRoles /> }] },
+        ],
+      },
       {
         element: <SignedIn />,
         children: [

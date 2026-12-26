@@ -97,7 +97,7 @@ export async function viewer(c: Context): Promise<User> {
   return user;
 }
 
-export const toMe = (user: User): Me => ({ id: user.id, code: user.code, name: user.name, email: user.email, role: user.role, buddyOn: user.buddyOn });
+export const toMe = (user: User): Me => ({ id: user.id, code: user.code, name: user.name, email: user.email, role: user.role, buddyOn: user.buddyOn, avatar: user.avatarSeed ?? user.id, avatarLocked: user.avatarSeed != null });
 
 /** Everything behind this needs someone signed in. */
 export const signedIn: MiddlewareHandler = async (c, next) => {

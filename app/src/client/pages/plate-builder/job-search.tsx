@@ -104,7 +104,7 @@ function Owner({ owner }: { owner: Person | null }) {
   if (!owner) return null;
   return (
     <span className="inline-flex min-w-0 items-center gap-1">
-      <Creature seed={owner.id} size={24} still className="-my-1 flex-none" />
+      <Creature seed={owner.avatar} size={24} still className="-my-1 flex-none" />
       <span className="truncate">{owner.name}</span>
     </span>
   );

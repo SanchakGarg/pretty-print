@@ -20,6 +20,7 @@ import { plateRoutes } from "@server/routes/plates";
 import { printerRoutes } from "@server/routes/printers";
 import { queueRoutes } from "@server/routes/queue";
 import { accountRoutes, meRoutes, sessionRoutes } from "@server/routes/session";
+import { rolesRoutes } from "@server/routes/roles";
 import { oidcRoutes } from "@server/routes/sign-in-oidc";
 import { uploadRoutes } from "@server/routes/uploads";
 import { wrappedRoutes } from "@server/routes/wrapped";
@@ -64,6 +65,7 @@ const api = new Hono()
   // Everything below needs someone signed in; only the sign-in routes above and /health are open.
   .use("*", signedIn)
   .route("/me", meRoutes)
+  .route("/roles", rolesRoutes(oidc))
   .route("/queue", queueRoutes)
   .route("/jobs", jobRoutes)
   .route("/parts", partRoutes)

@@ -108,7 +108,7 @@ export function jobColumns(draw: DrawPart): Column<JobView>[] {
       sort: "owner",
       cell: (j) => (
         <span className="flex items-center gap-2 whitespace-nowrap">
-          <Creature seed={j.owner.id} size={24} still />
+          <Creature seed={j.owner.avatar} size={24} still />
           <span className="max-w-[7.5rem] truncate" title={j.owner.name}>
             {j.owner.name}
           </span>

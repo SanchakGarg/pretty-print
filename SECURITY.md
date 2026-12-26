@@ -71,5 +71,17 @@ Setting up, in Zitadel:
 | `ZITADEL_URL`, `ZITADEL_CLIENT_ID`, `ZITADEL_PROJECT_ID`, `APP_URL` | none | All set: sign-in on Zitadel's login page. None: test sign-in. |
 | `ZITADEL_ADMIN_ROLE` | `admin` | The role key in the Zitadel project that makes someone an admin; everyone else is a member |
 | `ZITADEL_MAKER_ROLE` | `maker` | The role key in the Zitadel project that makes someone a maker (the Slicer page) |
+| `ZITADEL_SERVICE_TOKEN` (or `ZITADEL_SERVICE_TOKEN_FILE`, a file holding it) | none | A Zitadel service user's token, so Settings > Roles can change admins and makers in Zitadel. Without it the Roles tab is read-only |
+| `ZITADEL_ORG_ID` | none | The Zitadel organisation the grants live in, when the token's default is not it (sent as `x-zitadel-orgid`) |
 | `ZITADEL_GOOGLE_DOMAINS` | none | Comma-separated email domains whose people get a Zitadel user made the first time they sign in with Google |
 | `RATE_*` | see above | Rate limits |
+
+## Managing roles from Pretty Print
+
+Admins can see and change who is an admin or maker in Settings > Roles. Zitadel stays the source of truth: changes are written to the project's user grants there.
+
+1. In Zitadel, make a machine user (Users > Service Users) for Pretty Print.
+2. Give it the **Project Owner** role on the project in `ZITADEL_PROJECT_ID` (or **Org User Manager** on the organisation).
+3. Create a personal access token (PAT) for it and set `ZITADEL_SERVICE_TOKEN` (or point `ZITADEL_SERVICE_TOKEN_FILE` at a file holding it). Set `ZITADEL_ORG_ID` only if the grants live in a different organisation than the token's own.
+
+Without the token the Roles tab is read-only and links to the Zitadel console. Treat the token like a password: it can change who is an admin. It stays on the server and is never sent to the browser. With the test sign-in (no Zitadel), roles are kept in this database instead.

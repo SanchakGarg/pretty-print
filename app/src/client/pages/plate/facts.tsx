@@ -36,7 +36,7 @@ export function PlateFacts({ plate }: { plate: PlateDetail }) {
   facts.push([
     "Made by",
     <span className="flex items-center gap-1.5">
-      <Creature seed={plate.createdBy.id} size={20} still />
+      <Creature seed={plate.createdBy.avatar} size={20} still />
       <span className="truncate">{plate.createdBy.name}</span>
     </span>,
   ]);

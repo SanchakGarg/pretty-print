@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { NavLink, useMatch } from "react-router";
+import { Link, NavLink, useLocation, useMatch, useNavigate } from "react-router";
 
 import type { Role } from "@shared/api";
 import { canSlice } from "@shared/roles";
@@ -28,7 +28,8 @@ import { WobbleFilter } from "./wobble";
  * that differ between a light and a dark sidebar.
  */
 
-export type ShellUser = { id: string; code: string; name: string; role: Role };
+/** `avatar` is the seed their creature grows from (their UID unless they picked a new one). */
+export type ShellUser = { id: string; code: string; name: string; role: Role; avatar: string };
 export type Scene = "print" | "queue" | "prints" | "plates" | "printers" | "signin";
 
 type NavItem = { to: string; label: string; icon: IconName; count?: number | null; end?: boolean };
@@ -110,9 +111,31 @@ function Item({ item, slim }: { item: NavItem; slim: boolean }) {
   );
 }
 
+/** Where Settings opens, remembering this page so Back and Esc return here. */
+function useSettingsLink() {
+  const where = useLocation();
+  return { to: "/settings/profile", state: { from: where.pathname + where.search } };
+}
+
+const GEAR_LOOK = "grid place-items-center rounded-[9px_4px_8px_5px/5px_8px_4px_9px] text-on-night-quiet transition-colors hover:bg-on-night/[0.08] hover:text-on-night wiggle-on-hover";
+
+/** The small gear that opens Settings. */
+function GearLink({ className = "", ...rest }: { className?: string } & Record<string, unknown>) {
+  const settings = useSettingsLink();
+  return (
+    // `rest` carries a Tip's hover label onto the link.
+    <Link {...rest} to={settings.to} state={settings.state} aria-label="Settings" className={`${GEAR_LOOK} ${className}`}>
+      <PixelIcon name="gear" size={18} className="wiggle" />
+    </Link>
+  );
+}
+
 function AccountCard({ me, slim, onLogout }: { me: ShellUser; slim: boolean; onLogout: () => void }) {
+  const navigate = useNavigate();
+  const settings = useSettingsLink();
   const menu = useMenu().bind(
     () => [
+      { label: "Settings", icon: "gear", onSelect: () => void navigate(settings.to, { state: settings.state }) },
       { kind: "copy", label: `Copy ${me.code}`, icon: "copy", text: me.code },
       { kind: "separator" },
       { label: "Log out", icon: "logout", onSelect: onLogout },
@@ -122,7 +145,10 @@ function AccountCard({ me, slim, onLogout }: { me: ShellUser; slim: boolean; onL
   if (slim) {
     return (
       <div {...menu} className="flex flex-col items-center gap-2 pb-3">
-        <Creature seed={me.id} size={48} still />
+        <Creature seed={me.avatar} size={48} still />
+        <Tip text="Settings" side="right">
+          <GearLink className="size-10" />
+        </Tip>
         <Tip text="Log out" side="right">
           <button type="button" onClick={onLogout} aria-label="Log out" className="grid size-10 place-items-center rounded-[9px_4px_8px_5px/5px_8px_4px_9px] text-on-night-quiet hover:bg-on-night/[0.08] hover:text-on-night">
             <PixelIcon name="logout" size={18} />
@@ -137,10 +163,15 @@ function AccountCard({ me, slim, onLogout }: { me: ShellUser; slim: boolean; onL
       <div className="flex items-center gap-3">
         {/* Your creature, as a still profile picture: the buddy itself walks the page. */}
         <span className="px grid size-14 flex-none -rotate-2 place-items-center bg-flame-wash [--px-c:var(--color-ink)] [--px-r:10px] chrome-dark:bg-night-3 chrome-dark:[--px-c:var(--color-flame)]">
-          <Creature seed={me.id} size={48} still />
+          <Creature seed={me.avatar} size={48} still />
         </span>
-        <div className="min-w-0">
-          <div className="truncate font-semibold text-on-night">{me.name}</div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate font-semibold text-on-night">{me.name}</span>
+            <Tip text="Settings">
+              <GearLink className="-my-1 -mr-1 size-8 flex-none" />
+            </Tip>
+          </div>
           <div className="mt-1 flex items-center gap-2 text-[0.78rem] text-on-night-quiet">
             {me.role === "admin" ? <Tag tone="flame">Admin</Tag> : me.role === "maker" ? <Tag tone="dark">Maker</Tag> : <span>Member</span>}
           </div>
@@ -236,10 +267,13 @@ export function AppShell({
       {/* Phones: a top bar and tabs along the bottom. The theme button (ui/theme) is pinned in the bar's right end, so Log out keeps clear of it. */}
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 bg-night pl-4 pr-[3.6rem] shadow-[0_2px_0_0_var(--color-ink),0_5px_0_0_var(--color-flame)] chrome-dark:shadow-[0_3px_0_0_var(--color-flame)] sm:hidden">
         <Logo tone="dark" withName size={24} />
-        <button type="button" onClick={onLogout} className="flex min-h-10 items-center gap-2 rounded-[9px_4px_8px_5px/5px_8px_4px_9px] px-1.5 text-[0.84rem] font-semibold text-on-night-quiet hover:text-on-night">
-          <Creature seed={me.id} size={32} still />
-          Log out
-        </button>
+        <div className="flex items-center gap-1">
+          <GearLink className="size-10" />
+          <button type="button" onClick={onLogout} className="flex min-h-10 items-center gap-2 rounded-[9px_4px_8px_5px/5px_8px_4px_9px] px-1.5 text-[0.84rem] font-semibold text-on-night-quiet hover:text-on-night">
+            <Creature seed={me.avatar} size={32} still />
+            Log out
+          </button>
+        </div>
       </header>
       <nav aria-label="Pages" className="fixed inset-x-0 bottom-0 z-20 flex h-16 bg-night shadow-[0_-2px_0_0_var(--color-ink),0_-5px_0_0_var(--color-flame)] chrome-dark:shadow-[0_-3px_0_0_var(--color-flame)] sm:hidden">
         {[...nav.everyone, ...nav.admin].map((item) => (
@@ -260,7 +294,7 @@ export function AppShell({
       <main className="ground relative min-h-dvh overflow-x-clip pb-16 sm:ml-[72px] sm:pb-0 nav:ml-[248px]">{children}</main>
 
       {/* Always about (still under reduced motion). It draws its own playground over the page. */}
-      <Buddy seed={me.id} />
+      <Buddy seed={me.avatar} />
     </div>
   );
 }

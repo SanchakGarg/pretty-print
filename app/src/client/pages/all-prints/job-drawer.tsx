@@ -107,7 +107,7 @@ function Body({ job, focus }: { job: JobView; focus: DrawerFocus | null }) {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <Creature seed={job.owner.id} size={48} />
+        <Creature seed={job.owner.avatar} size={48} />
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{job.owner.name}</div>
           <div className="text-[0.86rem] text-quiet">

@@ -91,7 +91,7 @@ function JobGroup({ group }: { group: Group }) {
         <span className="min-w-0 flex-1 truncate font-semibold">{group.title}</span>
         {group.owner && (
           <span className="flex items-center gap-1.5 text-[0.84rem] text-quiet">
-            <Creature seed={group.owner.id} size={20} still />
+            <Creature seed={group.owner.avatar} size={20} still />
             {group.owner.name}
           </span>
         )}

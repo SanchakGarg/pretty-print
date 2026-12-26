@@ -202,7 +202,7 @@ export default function Queue() {
                       {l.empty}
                     </Card>
                   ) : (
-                    <QueueList lane={l.lane} lines={l.lines} meId={me.data?.id ?? ""} flash={flash} />
+                    <QueueList lane={l.lane} lines={l.lines} meSeed={me.data?.avatar ?? ""} flash={flash} />
                   )}
                 </LaneSection>
               ))}

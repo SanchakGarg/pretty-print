@@ -19,7 +19,7 @@ export type Size3 = { x: number; y: number; z: number };
 
 /* ---------- people ---------- */
 
-export type Me = { id: string; code: string; name: string; email: string; role: Role; buddyOn: boolean };
+export type Me = { id: string; code: string; name: string; email: string; role: Role; buddyOn: boolean; avatar: string; avatarLocked: boolean };
 
 /** A test account on the sign-in screen. */
 export type Account = { id: string; code: string; name: string; role: Role; demo: boolean };
@@ -30,8 +30,31 @@ export type SignInInput = { user: string /* id or code */ };
 export type SignInMode = { mode: "pick" | "zitadel" };
 export type MeInput = { buddyOn: boolean };
 
-/** Who someone is, wherever a person is shown. Their creature grows from `id`. */
-export type Person = { id: string; code: string; name: string };
+/** Who someone is, wherever a person is shown. Their creature grows from `avatar`. */
+export type Person = { id: string; code: string; name: string; avatar: string };
+
+export type AvatarInput = { seed: string };
+
+/* ---------- roles (Settings, admins only) ---------- */
+
+/** Where roles are kept: Zitadel (with a service token), this database, or Zitadel without a token (look only). */
+export type RoleSource = "zitadel" | "local" | "readonly";
+export type RoleRow = {
+  /** What PUT /api/roles/:key takes: the local user id, or `z:<zitadelUserId>` for someone with a grant who never signed in here. */
+  key: string;
+  /** The local user id; null if they never signed in. */
+  userId: string | null;
+  name: string;
+  email: string;
+  code: string | null;
+  /** Creature seed. */
+  avatar: string;
+  role: "admin" | "maker";
+  signedIn: boolean;
+};
+export type RolesView = { source: RoleSource; admins: RoleRow[]; makers: RoleRow[]; consoleUrl: string | null };
+export type RolePerson = { id: string; code: string; name: string; email: string; avatar: string; role: Role };
+export type RoleInput = { role: Role };
 
 /* ---------- uploads ---------- */
 
@@ -668,7 +691,7 @@ export type PrintOptions = Array<{
 /* ---------- live updates and errors ---------- */
 
 /** What the live-updates stream (GET /api/events) announces. */
-export type Topic = "jobs" | "plates" | "printers" | "queue" | "history" | "profiles";
+export type Topic = "jobs" | "plates" | "printers" | "queue" | "history" | "profiles" | "users";
 
 export type ApiError = {
   error: string;

@@ -16,8 +16,6 @@ import { RUN_LABEL, byMaterial, fileAddsNothing, firstName, progressLine, runLen
 
 export const dateLine = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-/** Creatures everywhere grow from the person's UID; the run may only carry their code. */
-const seedOf = (p: RunView["people"][number]) => (p as { id?: string }).id ?? p.code;
 
 export function Filaments({ filaments }: { filaments: RunFilament[] }) {
   const known = filaments.filter((f) => f.type || f.colourHex);
@@ -125,7 +123,7 @@ function Who({ run }: { run: RunView }) {
           <span aria-hidden className="flex shrink-0 items-center">
             {shown.map((p, i) => (
               <span key={p.code} className={`grid place-items-center rounded-full bg-card ring-2 ring-card ${i > 0 ? "-ml-2.5" : ""}`} style={{ zIndex: shown.length - i }}>
-                <Creature seed={seedOf(p)} size={22} still />
+                <Creature seed={p.avatar} size={22} still />
               </span>
             ))}
           </span>
@@ -154,7 +152,7 @@ function SentBy({ run }: { run: RunView }) {
   return (
     <span className="flex items-center gap-2 whitespace-nowrap" title={run.sentBy.name}>
       <span aria-hidden className="grid place-items-center rounded-full bg-card">
-        <Creature seed={run.sentBy.id} size={22} still />
+        <Creature seed={run.sentBy.avatar} size={22} still />
       </span>
       <span className="max-w-[7rem] truncate">{firstName(run.sentBy.name)}</span>
     </span>

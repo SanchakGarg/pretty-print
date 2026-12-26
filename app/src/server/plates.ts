@@ -45,11 +45,11 @@ async function withEverything(rows: Plate[]): Promise<PlateRow[]> {
   const [allPrinters, creators, items, objects] = await Promise.all([
     db.select().from(printers),
     db
-      .select({ id: users.id, code: users.code, name: users.name })
+      .select({ id: users.id, code: users.code, name: users.name, avatarSeed: users.avatarSeed })
       .from(users)
       .where(inArray(users.id, [...new Set(rows.map((r) => r.createdBy))])),
     db
-      .select({ item: plateParts, part: jobParts, job: jobs, owner: { id: users.id, code: users.code, name: users.name } })
+      .select({ item: plateParts, part: jobParts, job: jobs, owner: { id: users.id, code: users.code, name: users.name, avatarSeed: users.avatarSeed } })
       .from(plateParts)
       .innerJoin(jobParts, eq(jobParts.id, plateParts.partId))
       .innerJoin(jobs, eq(jobs.id, jobParts.jobId))
@@ -61,8 +61,8 @@ async function withEverything(rows: Plate[]): Promise<PlateRow[]> {
   return rows.map((plate) => ({
     ...plate,
     printer: allPrinters.find((p) => p.id === plate.printerId)!,
-    creator: creators.find((u) => u.id === plate.createdBy) ?? { id: plate.createdBy, code: "U-????", name: "Unknown" },
-    items: items.filter((i) => i.item.plateId === plate.id).map((i) => ({ ...i.item, part: i.part, job: i.job, owner: i.owner })),
+    creator: personOf(creators.find((u) => u.id === plate.createdBy) ?? { id: plate.createdBy, code: "U-????", name: "Unknown", avatarSeed: null }),
+    items: items.filter((i) => i.item.plateId === plate.id).map((i) => ({ ...i.item, part: i.part, job: i.job, owner: personOf(i.owner) })),
     objects: objects.filter((o) => o.plateId === plate.id),
   }));
 }

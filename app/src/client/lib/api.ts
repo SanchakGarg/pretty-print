@@ -13,6 +13,8 @@ import type {
   ApiError,
   ArrangeInput,
   ArrangeResult,
+  AvatarInput,
+  RoleInput,
   CatalogueModel,
   ControlInput,
   JobPage,
@@ -40,6 +42,9 @@ import type {
   SendResult,
   SignInMode,
   SlicingView,
+  Role,
+  RolePerson,
+  RolesView,
   Topic,
   Upload,
   Weighed,
@@ -138,6 +143,8 @@ export const keys = {
   printers: ["printers"] as const,
   printOptions: ["print-options"] as const,
   catalogue: ["printer-catalogue"] as const,
+  roles: ["roles"] as const,
+  rolePeople: (q: string) => ["roles", "people", q] as const,
 };
 
 /* ---------- live updates ---------- */
@@ -162,6 +169,11 @@ export function useLiveUpdates() {
         // Each printer's card shows the plate on it, or its last one.
         if (topic === "plates") void client.invalidateQueries({ queryKey: keys.printers });
         // A printer's profiles are what the plate builder offers.
+        // Roles and avatars changed: who I am, and the roles list.
+        if (topic === "users") {
+          void client.invalidateQueries({ queryKey: keys.me });
+          void client.invalidateQueries({ queryKey: keys.roles });
+        }
         if (topic === "profiles") void client.invalidateQueries({ queryKey: keys.printOptions });
       }
     };
@@ -270,6 +282,38 @@ export function useUpdateMe() {
 }
 
 /* ---------- the queue ---------- */
+
+/** Save your avatar, once. The server answers 409 when it is already set. */
+export function useSetAvatar() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (seed: string) => request<Me>("/me/avatar", { method: "PUT", json: { seed } satisfies AvatarInput }),
+    onSuccess: (me) => client.setQueryData(keys.me, me),
+  });
+}
+
+/** Admins and makers, as Zitadel (or this database) has them. Admins only. */
+export const useRoles = () => useQuery({ queryKey: keys.roles, queryFn: () => request<RolesView>("/roles") });
+
+/** People who can be given a role, by name, email or code. */
+export const useRolePeople = (q: string) =>
+  useQuery({
+    queryKey: keys.rolePeople(q.trim()),
+    queryFn: () => request<RolePerson[]>(`/roles/people?q=${encodeURIComponent(q.trim())}`),
+    placeholderData: keepPreviousData,
+  });
+
+export function useSetRole() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, role }: { key: string; role: Role }) => request<RolesView>(`/roles/${encodeURIComponent(key)}`, { method: "PUT", json: { role } satisfies RoleInput }),
+    onSuccess: (view) => {
+      client.setQueryData(keys.roles, view);
+      void client.invalidateQueries({ queryKey: keys.me });
+      void client.invalidateQueries({ queryKey: ["roles", "people"] });
+    },
+  });
+}
 
 export const useQueue = () => useQuery({ queryKey: keys.queue, queryFn: () => request<QueueView>("/queue") });
 
