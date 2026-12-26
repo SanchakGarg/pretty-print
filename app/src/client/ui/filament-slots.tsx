@@ -26,7 +26,7 @@ const SizeOf = createContext<SlotsSize>("panel");
 
 /** The columns each size wraps into. */
 const ROW: Record<SlotsSize, string> = {
-  panel: "grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-x-2 gap-y-3",
+  panel: "grid grid-cols-[repeat(auto-fill,minmax(4.5rem,5rem))] gap-x-1.5 gap-y-2.5",
   send: "grid grid-cols-[repeat(auto-fill,minmax(8.25rem,1fr))] gap-x-2.5 gap-y-3",
   bar: "flex flex-wrap items-center gap-1.5",
 };
@@ -78,7 +78,7 @@ export function FilamentSlots({ label, size = "panel", onAdd, addLabel = "Add a 
             onClick={onAdd}
             aria-label={addLabel}
             title={addLabel}
-            className={`grid cursor-pointer place-items-center rounded-[9px_4px_8px_5px/5px_8px_4px_9px] border-[1.5px] border-dashed border-faint/60 text-quiet outline-none transition-colors hover:border-ink hover:bg-text/[0.04] hover:text-text focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-link ${size === "bar" ? "size-10" : "h-12"}`}
+            className={`grid cursor-pointer place-items-center rounded-[9px_4px_8px_5px/5px_8px_4px_9px] border-[1.5px] border-dashed border-faint/60 text-quiet outline-none transition-colors hover:border-ink hover:bg-text/[0.04] hover:text-text focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-link ${size === "bar" ? "size-10" : size === "panel" ? "h-9" : "h-12"}`}
           >
             <PixelIcon name="plus" size={14} />
           </button>
@@ -149,11 +149,11 @@ export function Slot({ n, colourHex, empty = false, title, caption, on = false, 
       aria-disabled={off || undefined}
       onClick={opens ? undefined : () => !off && onClick?.()}
       className={`px group/slot relative flex min-w-0 items-center outline-none [--px-b:1.5px] [--px-r:8px] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-link ${look} ${press} ${
-        bar ? "h-10 gap-1.5 pl-5 pr-2.5" : caption ? "h-12 w-full gap-2 pl-5 pr-2" : "h-12 w-full justify-center"
+        bar ? "h-10 gap-1.5 pl-5 pr-2.5" : caption ? "h-12 w-full gap-2 pl-5 pr-2" : size === "panel" ? "h-9 w-full justify-center" : "h-12 w-full justify-center"
       }`}
     >
       <Tab n={n} colourHex={colourHex} empty={empty} />
-      <Spool3D colour={empty ? null : colourHex} empty={empty} size={bar ? 30 : 34} className={off ? "opacity-45 grayscale" : ""} />
+      <Spool3D colour={empty ? null : colourHex} empty={empty} size={bar ? 30 : size === "panel" ? 26 : 34} className={off ? "opacity-45 grayscale" : ""} />
       {caption && <span className={`flex min-w-0 flex-col text-left leading-tight ${off ? "text-faint" : ""}`}>{caption}</span>}
       {opens && <PixelIcon name="down" size={9} className="absolute bottom-1 right-1 text-quiet transition-transform group-data-[state=open]/slot:rotate-180" />}
       {linked && <Chain words={linked} corner />}
