@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { useMemo, useState, type MouseEvent } from "react";
 
 import { useFilaments, useMe, usePrinters } from "@client/lib/api";
 import {
@@ -6,7 +6,6 @@ import {
   useAddProfiles,
   useDuplicateProfile,
   usePatchProfile,
-  usePickTray,
   usePrinterProfiles,
   useRemoveColour,
   useRemoveProfile,
@@ -22,7 +21,6 @@ import { ColourPicker, type ColourValue } from "@client/ui/colour-picker";
 import { SearchField, TextField } from "@client/ui/fields";
 import { Dialog } from "@client/ui/overlay";
 import { PixelIcon } from "@client/ui/pixel/icons";
-import { Spool3D } from "@client/ui/spool";
 import { Select, Swatch } from "@client/ui/select";
 import { Skeleton } from "@client/ui/surface";
 import { Tabs } from "@client/ui/tabs";
@@ -30,7 +28,7 @@ import { useToast } from "@client/ui/toast";
 import type { PrinterView } from "@shared/api";
 import { choosableFilament } from "@shared/filaments";
 import { isHexId } from "@shared/profile-colours";
-import type { PrinterProfiles, ProfileColourView, ProfileGroupView, ProfileKind, ProfileView, TrayView } from "@shared/profiles";
+import type { PrinterProfiles, ProfileColourView, ProfileGroupView, ProfileKind, ProfileView } from "@shared/profiles";
 
 import { ALL_COLOURS, profileColourLook } from "./colours";
 import { ProfileEditor, type EditTarget } from "./profile-editor";
@@ -71,7 +69,6 @@ export function ProfileSections({ printer }: { printer: PrinterView }) {
   return (
     <>
       <KindSection kind="filament" printer={printer} data={data} onEdit={edit} onConfirm={setConfirm} />
-      {data.reportsFilament && data.trays.length > 0 && <LoadedNow printer={printer} data={data} />}
       <KindSection kind="process" printer={printer} data={data} onEdit={edit} onConfirm={setConfirm} />
       <ProfileEditor
         code={printer.code}
@@ -623,144 +620,6 @@ function SyncDialog({ kind, printer, group, open, onClose }: { kind: ProfileKind
           </ul>
         )}
       </div>
-    </Dialog>
-  );
-}
-
-/* ---------- what each tray matched ---------- */
-
-function LoadedNow({ printer, data }: { printer: PrinterView; data: PrinterProfiles }) {
-  const pickTray = usePickTray(printer.code);
-  const toast = useToast();
-  const [picking, setPicking] = useState<TrayView | null>(null);
-  return (
-    <section aria-label="Loaded now" className="flex flex-col gap-2">
-      <Heading>Loaded now</Heading>
-      <ul className="m-0 flex list-none flex-col divide-y divide-rule/70 p-0">
-        {data.trays.map((t) => {
-          const m = t.match;
-          const row = m?.colourId ? data.filaments.find((p) => p.id === m.profileId)?.colours.find((c) => c.colourId === m.colourId) : undefined;
-          const colour = m?.colourId ? profileColourLook(row ?? { colourId: m.colourId }) : null;
-          return (
-            <li key={t.tray} className="flex items-center gap-3 py-1.5">
-              <span className="w-[4.5rem] flex-none font-mono text-[0.76rem] font-semibold text-quiet">{t.label}</span>
-              <Spool3D colour={t.colourHex} colours={t.colourStops} empty={!t.type} size={36} />
-              <span className="min-w-0 flex-1 truncate text-[0.88rem]">
-                {!t.type ? (
-                  <span className="text-faint">Empty</span>
-                ) : m ? (
-                  <span className="font-semibold">
-                    {m.profileName}
-                    {colour ? ` · ${colour.name}` : ""}
-                  </span>
-                ) : (
-                  <>
-                    <span className="font-semibold">{t.type}</span>
-                    <span className="text-back-deep"> · No match</span>
-                  </>
-                )}
-              </span>
-              {t.type && m?.how === "picked" && (
-                <Button
-                  size="s"
-                  kind="ghost"
-                  busy={pickTray.isPending && pickTray.variables?.tray === t.tray && "Clearing"}
-                  onClick={() => pickTray.mutate({ tray: t.tray, clear: true }, { onError: (e) => toast.oops(e) })}
-                >
-                  Clear
-                </Button>
-              )}
-              {t.type && (
-                <Button size="s" kind="ghost" onClick={() => setPicking(t)}>
-                  Pick
-                </Button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      <PickTrayDialog printer={printer} data={data} tray={picking} onClose={() => setPicking(null)} />
-    </section>
-  );
-}
-
-/** "" in the colour select: the profile's own values, no colour's. */
-const PROFILE_VALUES = "-";
-
-function PickTrayDialog({ printer, data, tray, onClose }: { printer: PrinterView; data: PrinterProfiles; tray: TrayView | null; onClose: () => void }) {
-  const pickTray = usePickTray(printer.code);
-  const toast = useToast();
-  const [profileId, setProfileId] = useState<string | null>(null);
-  const [colourId, setColourId] = useState<string | null>(null);
-  const profile = data.filaments.find((p) => p.id === (profileId ?? tray?.match?.profileId));
-  const colour = colourId ?? (profile && profile.id === tray?.match?.profileId ? (tray.match.colourId ?? PROFILE_VALUES) : null);
-  const close = () => {
-    setProfileId(null);
-    setColourId(null);
-    onClose();
-  };
-  const save = () =>
-    tray &&
-    profile &&
-    pickTray.mutate(
-      { tray: tray.tray, profileId: profile.id, colourId: colour && colour !== PROFILE_VALUES ? colour : null },
-      {
-        onSuccess: () => {
-          toast.say(`${tray.label} uses ${profile.name} now.`);
-          close();
-        },
-        onError: (e) => toast.oops(e),
-      },
-    );
-  const body: ReactNode =
-    data.filaments.length === 0 ? (
-      <p className="m-0 text-[0.9rem] text-quiet">Add a filament profile first.</p>
-    ) : (
-      <div className="flex flex-col gap-4">
-        <p className="m-0 flex items-center gap-2 text-[0.9rem] text-quiet">
-          <Swatch hex={tray?.colourStops ?? tray?.colourHex} />
-          {tray?.type ?? "Filament"} in {tray?.label}
-        </p>
-        <Select
-          label="Filament profile"
-          value={profile?.id ?? null}
-          placeholder="Pick a profile"
-          onChange={(id) => {
-            setProfileId(id);
-            setColourId(PROFILE_VALUES);
-          }}
-          options={data.filaments.map((p) => ({ value: p.id, label: p.name, hint: p.filamentType ?? undefined }))}
-        />
-        <Select
-          label="Colour"
-          value={colour}
-          locked={profile ? null : "Pick a profile first"}
-          onChange={setColourId}
-          options={[
-            { value: PROFILE_VALUES, label: "The profile's own values" },
-            ...(profile?.colours ?? []).map((c) => {
-              const look = profileColourLook(c);
-              return { value: c.colourId, label: look.name, lead: <Swatch hex={look.swatch} /> };
-            }),
-          ]}
-        />
-      </div>
-    );
-  return (
-    <Dialog
-      open={Boolean(tray)}
-      onClose={close}
-      title="What is in this slot?"
-      footer={
-        <>
-          <Button onClick={close}>Cancel</Button>
-          <Button kind="main" icon="check" disabled={!profile} busy={pickTray.isPending && "Saving"} onClick={save}>
-            Save
-          </Button>
-        </>
-      }
-    >
-      {body}
     </Dialog>
   );
 }

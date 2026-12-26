@@ -1271,21 +1271,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
 
   /** Why a tool is off on this printer, whatever is picked: colour needs several nozzles or toolheads. */
   const toolWhy = (t: Tool) => (t === "colour" && !colourHere ? COLOUR_PAINT_OFF : null);
-  const stripProps = {
-    filaments: filaments[tab] ?? [],
-    mode: (!colourHere ? "one" : tool === "colour" ? "brush" : "colours") as "one" | "brush" | "colours",
-    picked: pickedParts().map((id) => layout.paint[id]?.colour?.base ?? 1),
-    pickedCount: picked.size,
-    brush,
-    onSpool: pickSpool,
-    blocked: spoolBlocked,
-  };
-  // The panel lists AMS spools only: a toolhead printer's filaments are already on its toolheads there.
-  // Empty AMS slots keep their place, shown empty.
-  const amsSpools = spoolsOf(freshOptions?.find((p) => p.code === printer.code) ?? printer, { empty: true }).filter((s) => s.tray !== null);
   // The prime tower: a plate in several colours has one, standing on the bed beside its objects.
   const towerHere = towerOf(tab);
-  const amsStrip = amsSpools.some((s) => s.type) && <ColourStrip place="panel" spools={amsSpools} {...stripProps} />;
   // While painting colour, every loaded colour (toolheads too) is the brush's palette. Only what is loaded shows.
   const strip = spoolsHere(tab).length > 0 && (
     <ColourStrip
@@ -1677,7 +1664,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               reach={checks[tab]!.reach}
               choices={choices[tab]!}
               onChoose={choose}
-              loaded={amsStrip || undefined}
               colourSlots={coloursOf(tab) > 1 ? filaments[tab] : undefined}
               tower={towerHere}
             />

@@ -11,7 +11,7 @@ import { useToast } from "@client/ui/toast";
 import type { PlateFilament, PrintOptions, PrinterView } from "@shared/api";
 import { colourOf, isFilamentId } from "@shared/filaments";
 import { family } from "@shared/tray-match";
-import { NO_COLOUR_SETTINGS, colourLabel, followedSpool, hexOfColourId, profileColourFor, settingsColourId } from "@shared/profile-colours";
+import { colourLabel, followedSpool } from "@shared/profile-colours";
 import { hasNozzleChoice, mm, nozzleBlock, nozzleChoices, nozzleNoun, sameNozzleSize } from "@shared/nozzles";
 import { BED_TYPES, BRIM_MODES, INFILL_PATTERNS, IRONING_MODES, SEAM_AND_COLOUR_DEFAULTS, SUPPORT_STYLES, type PrintSettings } from "@shared/print-settings";
 
@@ -67,8 +67,6 @@ type Props = {
   onChoose: (next: Choices) => void;
   /** A profile of another material was picked: the plate (its first colour) prints in that material with it. */
   onMaterial?: (material: string, profile: string) => void;
-  /** The AMS spools loaded on the printer, shown under the nozzles. */
-  loaded?: ReactNode;
   /** The plate's colour slots, slot 1 first, when it prints in more than one: its several-colour settings show. */
   colourSlots?: readonly PlateFilament[];
   /** Where the prime tower stands (several colours, tower on). */
@@ -176,11 +174,8 @@ function Fold({ tone, icon, title, summary, edited, open, onToggle, children }: 
 
 const labelOf = (list: ReadonlyArray<{ value: string; label: string }>, value: string | undefined) => list.find((o) => o.value === value)?.label ?? value ?? "";
 
-/** The colour settings choice that follows the spool loaded on the printer. */
-const AUTO = "auto";
-
 /** How one plate prints: the printer and the basics in view, the fine-tuning in rows that say what they are set to. */
-export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, loaded, colourSlots, tower = null, onMaterial }: Props) {
+export function Panel({ options, material, colourHex, colourName, printerView, printerViews, pickNozzle, reach = null, choices: asGiven, onChoose, colourSlots, tower = null, onMaterial }: Props) {
   const toast = useToast();
   const printer = options.find((p) => p.code === asGiven.printerCode) ?? options[0]!;
   // A value no select offers (another printer's profile, an old plate's) shows as the nearest one it does, never blank.
@@ -211,10 +206,6 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
   const trays = (printer.trays ?? []).filter((t) => t.type);
   // On a printer with several nozzles or toolheads, the spool on the one picked.
   const spool = chosenProfile ? followedSpool(trays, choices.extruder, chosenProfile.name, colourId) : null;
-  const spoolChoice = choices.spoolColourId ?? null;
-  const settingsFor = chosenProfile ? settingsColourId(spoolChoice, trays, chosenProfile.name, colourId, choices.extruder) : null;
-  const applied = chosenProfile?.colours && settingsFor ? profileColourFor(settingsFor, chosenProfile.colours) : null;
-  const hasColours = Boolean(chosenProfile?.colours?.length);
   const filamentHint = !chosenProfile
     ? mustPick
       ? `The ${printer.name} can't tell what is loaded: pick the profile of the ${material} on it.`
@@ -224,12 +215,6 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
         ? `Matches the ${colourLabel(spool.colourId)} spool in ${spool.label}.`
         : `Prints from the spool in ${spool.label}.`
       : undefined;
-  const colourHint =
-    spoolChoice === NO_COLOUR_SETTINGS
-      ? "Uses the profile's own values."
-      : applied
-        ? `Uses the ${colourLabel(applied)} settings${!spoolChoice && spool ? `, because that is the colour loaded in ${spool.label}` : !spoolChoice ? `: no ${material} of this profile is loaded, so the plate's own colour` : ""}.`
-        : `No settings for ${settingsFor ? colourLabel(settingsFor) : colourName}: uses the profile's own values.`;
   const sizes = nozzleSizesOf(printer, view);
   const size = choices.nozzle ?? printer.nozzle;
   const heldBy = (z: string) =>
@@ -305,7 +290,6 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
             onChange={(extruder) => set({ extruder })}
           />
         )}
-        {loaded}
         <Select
           label="Filament profile"
           value={choices.filamentPreset || null}
@@ -331,23 +315,6 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
             ...otherProfiles.map((p) => ({ value: p.name, label: profileLabel(p.name), hint: `${p.type}: the plate prints in ${materialOfProfile(p.type)} instead` })),
           ]}
         />
-        {chosenProfile && hasColours && (
-          <ColourDots
-            hint={colourHint}
-            value={spoolChoice ?? AUTO}
-            onChange={(v) => set({ spoolColourId: v === AUTO ? null : v })}
-            dots={[
-              {
-                value: AUTO,
-                hex: spool ? (spool.colourHex ?? hexOfColourId(spool.colourId)) : null,
-                name: spool ? `The loaded spool${spool.colourId ? `: ${colourLabel(spool.colourId)}` : ""} (${spool.label})` : `Follow the loaded spool (none loaded: ${colourName})`,
-                mark: "spool",
-              },
-              ...chosenProfile.colours!.map((id) => ({ value: id, hex: hexOfColourId(id), name: colourLabel(id) })),
-              { value: NO_COLOUR_SETTINGS, hex: null, name: "None: the profile's own values", mark: "none" as const },
-            ]}
-          />
-        )}
       </Section>
 
       <Section tone="quality" title="Basics">
@@ -537,53 +504,6 @@ function AddOnPage({ code }: { code: string }) {
     </Link>
   );
 }
-
-/**
- * The colour to print in, as dots of the real colours: hover or focus says each one's name, a click picks it
- * (and the models on the bed take that colour). The first follows the spool loaded on the printer; the last
- * uses none of the colours' own settings.
- */
-function ColourDots({ dots, value, onChange, hint }: { dots: Array<{ value: string; hex: string | null; name: string; mark?: "spool" | "none" }>; value: string; onChange: (value: string) => void; hint: string }) {
-  const chosen = dots.find((d) => d.value === value) ?? dots[0]!;
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-[0.86rem] font-semibold text-text">Colour</span>
-      <div role="radiogroup" aria-label="Colour" className="flex flex-wrap gap-2">
-        {dots.map((d) => {
-          const on = d.value === value;
-          return (
-            <button
-              key={d.value}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              aria-label={d.name}
-              title={d.name}
-              onClick={() => onChange(d.value)}
-              className={`group relative grid size-8 place-items-center rounded-full outline-none transition-transform motion-reduce:transition-none hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-link/60 ${on ? "ring-[3px] ring-link ring-offset-2 ring-offset-card" : ""}`}
-            >
-              <span
-                aria-hidden
-                className="absolute inset-0 rounded-full border-2 border-text"
-                style={{ background: d.hex ?? "repeating-linear-gradient(45deg,var(--color-rule) 0 3px,var(--color-card) 3px 6px)" }}
-              />
-              {d.mark === "spool" && (
-                <span aria-hidden className="absolute -bottom-1 -right-1 grid size-4 place-items-center rounded-full border-2 border-text bg-card text-text">
-                  <PixelIcon name="spool" size={9} />
-                </span>
-              )}
-              {d.mark === "none" && <span aria-hidden className="absolute h-[2px] w-[70%] rotate-45 rounded-full bg-text" />}
-            </button>
-          );
-        })}
-      </div>
-      <span className="text-[0.8rem] leading-snug text-quiet">
-        <span className="font-semibold text-text">{chosen.name}.</span> {hint}
-      </span>
-    </div>
-  );
-}
-
 
 /** The material plates ask for that a profile's filament type is ("PETG-CF" is PETG), or null when none is. */
 function materialOfProfile(type: string): string | null {
