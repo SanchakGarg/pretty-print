@@ -1171,7 +1171,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     pickedCount: picked.size,
     brush,
     onSpool: pickSpool,
-    onSlot: (slot: number) => colourHere && applySlot(slot),
     blocked: spoolBlocked,
   };
   // The panel lists AMS spools only: a toolhead printer's filaments are already on its toolheads there.
@@ -1180,8 +1179,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   // The prime tower: a plate in several colours has one, standing on the bed beside its objects.
   const towerHere = towerOf(tab);
   const amsStrip = amsSpools.some((s) => s.type) && <ColourStrip place="panel" spools={amsSpools} {...stripProps} />;
-  // While painting colour, every loaded colour (toolheads too) is the brush's palette.
-  const strip = (spoolsHere(tab).length > 0 || (colourHere && (filaments[tab]?.length ?? 0) > 1)) && (
+  // While painting colour, every loaded colour (toolheads too) is the brush's palette. Only what is loaded shows.
+  const strip = spoolsHere(tab).length > 0 && (
     <ColourStrip
       spools={spoolsHere(tab)}
       filaments={filaments[tab] ?? []}
@@ -1190,7 +1189,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       pickedCount={picked.size}
       brush={brush}
       onSpool={pickSpool}
-      onSlot={(slot) => colourHere && applySlot(slot)}
       blocked={spoolBlocked}
     />
   );

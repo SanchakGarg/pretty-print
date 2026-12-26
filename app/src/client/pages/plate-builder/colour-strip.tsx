@@ -2,7 +2,7 @@ import { PixelIcon } from "@client/ui/pixel/icons";
 import { Spool3D } from "@client/ui/spool";
 import type { PlateFilament } from "@shared/api";
 
-import { fromSpool, slotOfSpool, type Spool } from "./filaments";
+import { slotOfSpool, type Spool } from "./filaments";
 
 /*
  * The colours loaded on the printer, in a strip under the object tools: a
@@ -11,7 +11,8 @@ import { fromSpool, slotOfSpool, type Spool } from "./filaments";
  *   one     a one-nozzle printer: the spool becomes the plate's filament
  *   colours several nozzles: the picked objects print in it
  *   brush   painting colour: it is the brush's colour
- * Spools the plate can't use (a material no plate prints) are greyed, with the reason.
+ * Spools the plate can't use (a material no plate prints) are greyed, with the reason. The plate's own
+ * filaments that no spool holds are left out: this strip is what is loaded, nothing else.
  */
 
 export type StripMode = "one" | "colours" | "brush";
@@ -28,8 +29,6 @@ type Props = {
   /** The brush's slot ("brush"). */
   brush: number;
   onSpool: (spool: Spool) => void;
-  /** A filament of the plate that no loaded spool holds (it was loaded once, or never was). */
-  onSlot: (slot: number) => void;
   /** Why a spool can't be used on this plate, or null when it can (the builder decides: another material may join or switch it). */
   blocked: (spool: Spool) => string | null;
   /** bar: a row under the paint bar; panel: in the settings panel, under the nozzles. */
@@ -39,9 +38,8 @@ type Props = {
 const SHAPE = "rounded-[9px_4px_8px_5px/5px_8px_4px_9px]";
 const ON = "bg-flame-wash shadow-[inset_0_-3px_0_var(--color-flame)]";
 
-export function ColourStrip({ spools, filaments, mode, picked, pickedCount, brush, onSpool, onSlot, blocked, place = "bar" }: Props) {
-  // The plate's filaments no spool holds now: still colours on the plate, so they stay to pick.
-  const loose = filaments.map((f, i) => ({ f, slot: i + 1 })).filter(({ f }) => !spools.some((s) => fromSpool(f, s)));
+export function ColourStrip({ spools, filaments, mode, picked, pickedCount, brush, onSpool, blocked, place = "bar" }: Props) {
+  // Only what is really on the printer: a filament of the plate that no spool holds is not shown here as "not loaded".
   const several = mode !== "one";
   const markedSlot = (slot: number) => (mode === "brush" ? slot === brush : mode === "colours" ? picked.includes(slot) : slot === 1);
   const hint =
@@ -82,19 +80,6 @@ export function ColourStrip({ spools, filaments, mode, picked, pickedCount, brus
           />
         );
       })}
-      {loose.map(({ f, slot }) => (
-        <Chip
-          key={`slot-${slot}`}
-          hex={f.colourHex}
-          top={f.material}
-          bottom="Not loaded"
-          slot={several ? slot : null}
-          on={markedSlot(slot)}
-          why={null}
-          title={`${f.material} · ${f.colourName}: no spool on the printer holds it now`}
-          onClick={() => onSlot(slot)}
-        />
-      ))}
       <span className={panel ? "mt-1 basis-full text-[0.8rem] leading-snug text-quiet" : "ml-auto hidden px-1 text-[0.78rem] leading-snug text-quiet @lg:inline"}>{hint}</span>
     </div>
   );
