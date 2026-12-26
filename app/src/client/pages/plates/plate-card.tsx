@@ -36,7 +36,6 @@ export function PlateCard({
   const progress = plate.progress;
   const printing = plate.status === "printing" || plate.status === "sending";
   const left = minutesLeft(progress?.remainingMinutes);
-  const faded = plate.status === "cancelled";
   // Right-click: open it, press its print button, edit it, copy its code.
   const press = useRef<(() => void) | null>(null);
   const [asking, setAsking] = useState(false);
@@ -60,7 +59,7 @@ export function PlateCard({
   return (
     <div
       {...menu}
-      className={`px px-card px-card-hover group relative flex h-full flex-col text-text max-sm:flex-row has-[a:focus-visible]:[--px-b:2px] has-[a:focus-visible]:[--px-c:var(--color-link)] ${faded ? "opacity-75" : ""}`}
+      className={`px px-card px-card-hover group relative flex h-full flex-col text-text max-sm:flex-row has-[a:focus-visible]:[--px-b:2px] has-[a:focus-visible]:[--px-c:var(--color-link)]`}
     >
       <div className="relative aspect-[4/3] overflow-hidden border-b border-rule bg-well max-sm:aspect-auto max-sm:min-h-[8rem] max-sm:w-[36%] max-sm:flex-none max-sm:border-b-0 max-sm:border-r">
         <PlatePicture plate={plate} />

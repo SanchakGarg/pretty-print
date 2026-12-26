@@ -1,16 +1,17 @@
 import fs from "node:fs";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
 import { db } from "@server/db";
-import { jobParts, jobs, plateObjects, plates } from "@server/db/schema";
+import { jobParts, jobs, plateObjects, plateParts, plates } from "@server/db/schema";
 import { announce } from "@server/events";
 import { HttpError, body, notFound, signedIn, viewer } from "@server/http";
 import { withCode } from "@server/ids";
 import { warmPieces } from "@server/part-pieces";
 import { findJob, listJobs, toJobView, viewJobByCode, weighPart } from "@server/jobs";
+import { inTransaction } from "@server/plates";
 import { MODEL_PATH_RE, STEP_PATH_RE, dataPath, removeStored } from "@server/storage";
 import type { AddPartsInput, JobQuery, JobUpdate, NewJobInput, PartRejection, PartUpdate } from "@shared/api";
 import { choosableColour, choosableFilament, colourOf } from "@shared/filaments";
@@ -367,4 +368,86 @@ export const jobRoutes = new Hono()
     });
     announce("jobs", "queue", "plates");
     return c.json(await viewJobByCode(loaded.job.code, who));
+  })
+  /**
+   * An admin deletes a whole job for good: its files, and its copies on any plate. A plate left empty goes too;
+   * one that holds other jobs' copies is changed (not yet printed ones go back to a draft). Not while a copy is on the printer.
+   */
+  .delete("/:code", async (c) => {
+    const who = await viewer(c);
+    if (who.role !== "admin") throw notFound();
+    const loaded = await findJob(c.req.param("code"), who);
+    if (!loaded) throw notFound();
+    const { job } = loaded;
+    const gone: string[] = [];
+    const modelFiles = new Set<string>();
+    await inTransaction(async (tx) => {
+      // Locked, so a plate cannot take or send these copies meanwhile.
+      const parts = await tx.select().from(jobParts).where(eq(jobParts.jobId, job.id)).for("update");
+      const ids = parts.map((p) => p.id);
+      if (ids.length) {
+        const onPlates = await tx
+          .selectDistinct({ id: plates.id, name: plates.name, status: plates.status })
+          .from(plateObjects)
+          .innerJoin(plates, eq(plates.id, plateObjects.plateId))
+          .where(inArray(plateObjects.partId, ids));
+        const busy = onPlates.find((p) => p.status === "sending" || p.status === "printing");
+        if (busy) throw new HttpError(409, `${job.code} is printing on ${busy.name}. Stop it first.`);
+        const touched = new Set<string>(onPlates.map((p) => p.id));
+        for (const p of await tx.selectDistinct({ id: plateParts.plateId }).from(plateParts).where(inArray(plateParts.partId, ids))) touched.add(p.id);
+        await tx.delete(plateObjects).where(inArray(plateObjects.partId, ids));
+        await tx.delete(plateParts).where(inArray(plateParts.partId, ids));
+        for (const plateId of touched) {
+          const [plate] = await tx.select().from(plates).where(eq(plates.id, plateId)).for("update");
+          if (!plate) continue;
+          const [left] = await tx.select({ n: sql<number>`count(*)`.mapWith(Number) }).from(plateObjects).where(eq(plateObjects.plateId, plateId));
+          const files = [plate.thumbPath, plate.printPicturePath, plate.printPictureSmallPath, plate.outputPath].filter((f): f is string => !!f);
+          if (!left?.n) {
+            await tx.delete(plates).where(eq(plates.id, plateId));
+            gone.push(...files);
+          } else if (plate.status === "draft" || plate.status === "slicing" || plate.status === "ready") {
+            // What it was sliced from has changed: back to a draft with nothing left of the old slice, as editing it does.
+            await tx
+              .update(plates)
+              .set({
+                status: "draft",
+                revision: plate.revision + 1,
+                thumbPath: null,
+                printPicturePath: null,
+                printPictureSmallPath: null,
+                outputPath: null,
+                outputBytes: null,
+                grams: null,
+                seconds: null,
+                plateCount: null,
+                supportUsed: null,
+                warnings: null,
+                reach: null,
+                error: null,
+                errorDetail: null,
+                printError: null,
+                taskName: null,
+                progress: null,
+                slicedAt: null,
+                sentAt: null,
+                finishedAt: null,
+                sendOptions: null,
+                sendError: null,
+              })
+              .where(eq(plates.id, plateId));
+            gone.push(...files);
+          }
+        }
+        // Pieces and wholes point at each other: let go of that first so neither blocks the delete.
+        await tx.update(jobParts).set({ splitFrom: null }).where(inArray(jobParts.id, ids));
+        for (const p of parts) for (const f of [p.modelPath, p.sourcePath, p.thumbPath]) if (f) modelFiles.add(f);
+      }
+      await tx.delete(jobs).where(eq(jobs.id, job.id));
+    });
+    // Files go after the commit; a file another part still uses stays.
+    const keep = new Set<string>();
+    for (const r of await db.select({ a: jobParts.modelPath, b: jobParts.sourcePath, t: jobParts.thumbPath }).from(jobParts)) for (const f of [r.a, r.b, r.t]) if (f) keep.add(f);
+    for (const f of [...gone, ...[...modelFiles].filter((f) => !keep.has(f))]) removeStored(f);
+    announce("jobs", "plates", "queue");
+    return c.json({ ok: true });
   });

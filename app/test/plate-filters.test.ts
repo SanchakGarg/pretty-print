@@ -96,7 +96,7 @@ describe("plate tabs", () => {
     expect(ACTIVE).toEqual(["printing", "sending", "ready", "slicing", "draft"]);
     expect(inShow("active", "draft")).toBe(true);
     expect(inShow("active", "printed")).toBe(false);
-    expect(inShow("all", "cancelled")).toBe(true);
+    expect(inShow("all", "cancelled")).toBe(false);
   });
   it("sum up what is on the go", () => {
     const list = [plate({ status: "printing" }), plate({ status: "draft" }), plate({ status: "draft" }), plate({ status: "failed" })];

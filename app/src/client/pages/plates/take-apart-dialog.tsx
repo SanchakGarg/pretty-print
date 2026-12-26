@@ -3,10 +3,10 @@ import { Button } from "@client/ui/button";
 import { Dialog } from "@client/ui/overlay";
 import { useToast } from "@client/ui/toast";
 
-/** Taking apart is for plates that have not reached the printer. */
+/** Deleting is for plates that have not reached the printer. */
 export const CAN_TAKE_APART = new Set(["draft", "slicing", "ready", "failed"]);
 
-/** Asks before taking a plate apart: its copies go back to waiting. */
+/** Asks before deleting a plate: its copies go back to waiting, and the plate is gone. */
 export function TakeApartDialog({
   plate,
   open,
@@ -25,19 +25,18 @@ export function TakeApartDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={`Take ${plate.code} apart?`}
+      title={`Delete ${plate.code}?`}
       footer={
         <>
           <Button onClick={onClose}>Keep it</Button>
           <Button
             kind="danger"
             icon="trash"
-            busy={takeApart.isPending && "Taking apart"}
+            busy={takeApart.isPending && "Deleting"}
             onClick={() =>
               // A promise, not mutate's callbacks: the caller may leave the page as soon as it is done.
               void takeApart.mutateAsync(plate.code).then(
                 () => {
-                  toast.say(`${plate.code} is taken apart. Its copies are waiting again.`);
                   onClose();
                   onDone?.();
                 },
@@ -45,14 +44,14 @@ export function TakeApartDialog({
               )
             }
           >
-            Take apart
+            Delete plate
           </Button>
         </>
       }
     >
       <p className="text-quiet">
-        {copies === 1 ? "Its one copy goes" : `All ${copies} copies on it go`} back to waiting, at their old place in the queue. The plate stays in the list as taken apart, and its
-        sliced file is no longer used.
+        {copies === 0 ? "Nothing is on it." : copies === 1 ? "Its one copy goes back to waiting," : `All ${copies} copies on it go back to waiting,`}
+        {copies > 0 && " at their old place in the queue."} The plate and its sliced file are deleted for good.
       </p>
     </Dialog>
   );

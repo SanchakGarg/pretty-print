@@ -216,11 +216,19 @@ async function readyToSendAgain(plate: PlateRow): Promise<PlateRow> {
   return (await getPlateById(plate.id))!;
 }
 
-/** Take a plate apart: its copies go back to waiting. Not while it prints, and not once printed. */
+/** Take a plate apart: it is deleted, and its copies go back to waiting. Not while it prints, and not once printed. */
 async function takeApart(plate: PlateRow) {
   if (["sending", "printing"].includes(plate.status)) throw new HttpError(409, "It is on the printer. Stop the print first.");
   if (plate.status === "printed") throw new HttpError(409, "It has been printed, so it stays as a record.");
-  await db.update(plates).set({ status: "cancelled", progress: null, sendOptions: null }).where(eq(plates.id, plate.id));
+  const files = await inTransaction(async (tx) => {
+    const locked = await lock(tx, plate.id);
+    if (locked.status === "sending" || locked.status === "printing") throw new HttpError(409, "It is on the printer. Stop the print first.");
+    if (locked.status === "printed") throw new HttpError(409, "It has been printed, so it stays as a record.");
+    // Objects and parts go with it; runs it had keep their history.
+    const [row] = await tx.delete(plates).where(eq(plates.id, plate.id)).returning();
+    return [row?.thumbPath, row?.printPicturePath, row?.printPictureSmallPath, row?.outputPath];
+  });
+  for (const path of files) if (path) removeStored(path);
 }
 
 /**
@@ -394,9 +402,7 @@ export const plateRoutes = new Hono()
     const { status, reason } = await body(c, NewStatus);
     if (plate.status === "cancelled") throw new HttpError(409, "This plate was taken apart. Make a new one.");
     if (status === plate.status) return c.json(toPlateDetail(plate));
-    if (status === "cancelled") {
-      await takeApart(plate);
-    } else {
+    {
       if (status === "ready" && !plate.outputPath && !plate.demo) throw new HttpError(409, "It has not been sliced yet, so it cannot be ready.");
       await inTransaction(async (tx) => {
         const locked = await lock(tx, plate.id);
@@ -433,10 +439,10 @@ export const plateRoutes = new Hono()
   /** Take it apart: its copies are waiting again. */
   .delete("/:code", async (c) => {
     const plate = await need(c);
-    if (plate.status === "cancelled") return c.json(toPlateDetail(plate));
+    // Old plates taken apart before plates were deleted are gone on the next start; one still here is deleted the same way.
     await takeApart(plate);
     announce("plates", "jobs", "queue");
-    return c.json(await detail(plate.id));
+    return c.json({ ok: true, deleted: true });
   })
 
   /** Where its slice is up to: waiting in the slicer, how far through, or done. Asked every second while it slices. */

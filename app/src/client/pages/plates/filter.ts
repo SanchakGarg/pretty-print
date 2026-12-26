@@ -14,7 +14,8 @@ export const SHOWS: Show[] = ["active", "printed", "failed", "all"];
 /** On the go, most urgent first. */
 export const ACTIVE: PlateStatus[] = ["printing", "sending", "ready", "slicing", "draft"];
 
-export const inShow = (show: Show, status: PlateStatus) => (show === "all" ? true : show === "active" ? ACTIVE.includes(status) : status === show);
+/** A deleted plate is gone; an old one taken apart before plates were deleted is never listed. */
+export const inShow = (show: Show, status: PlateStatus) => status !== "cancelled" && (show === "all" || (show === "active" ? ACTIVE.includes(status) : status === show));
 
 /** How the summary says each status on the go. */
 const SAID: Partial<Record<PlateStatus, string>> = { draft: "not sliced" };

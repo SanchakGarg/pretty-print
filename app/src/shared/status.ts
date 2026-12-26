@@ -25,7 +25,7 @@ export const PLATE_STATUS_LABEL: Record<PlateStatus, string> = {
 };
 
 /** What an admin can set by hand on a plate. "Cancelled" is the Take apart action. */
-export const SETTABLE_PLATE_STATUSES = ["ready", "printing", "printed", "failed", "cancelled"] as const satisfies readonly PlateStatus[];
+export const SETTABLE_PLATE_STATUSES = ["ready", "printing", "printed", "failed"] as const satisfies readonly PlateStatus[];
 export type SettablePlateStatus = (typeof SETTABLE_PLATE_STATUSES)[number];
 
 /**

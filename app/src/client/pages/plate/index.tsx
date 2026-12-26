@@ -338,7 +338,6 @@ const SAID: Record<SettablePlateStatus, (code: string) => string> = {
   printed: (code) => `${code} is printed. Its copies count as printed.`,
   failed: (code) =>
     `${code} is marked as failed. Its copies are waiting again.`,
-  cancelled: (code) => `${code} is taken apart.`,
 };
 
 /** Set the status by hand, for prints started or finished away from here. Taking apart has its own button. */

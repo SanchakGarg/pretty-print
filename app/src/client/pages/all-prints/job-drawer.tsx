@@ -3,11 +3,11 @@ import { Link, useNavigate } from "react-router";
 
 import type { CopyView, JobView, PartView } from "@shared/api";
 import { formatBytes, formatGrams, formatSize, placeInLine, relativeTime } from "@shared/format";
-import { RequestError, useJob, usePrintedByHand, useRejectPart, useRestorePart, useUpdateJob } from "@client/lib/api";
+import { RequestError, useDeleteJob, useJob, usePrintedByHand, useRejectPart, useRestorePart, useUpdateJob } from "@client/lib/api";
 import { IdChip, JobBadge, Tag, WarnTag } from "@client/ui/badge";
-import { Button, ButtonLink } from "@client/ui/button";
+import { Button, ButtonLink, IconButton } from "@client/ui/button";
 import { Creature, cheerBuddy, sadBuddy } from "@client/ui/creature";
-import { Drawer } from "@client/ui/overlay";
+import { Dialog, Drawer } from "@client/ui/overlay";
 import { FilamentChip } from "@client/ui/part-thumb";
 import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
 import { BlocksKey, PrintProgress } from "@client/ui/progress";
@@ -72,7 +72,14 @@ export function JobDrawer({
           </>
         )
       }
-      footer={job && <Actions job={job} onReject={onReject} />}
+      footer={
+        job && (
+          <>
+            <DeletePrint job={job} onDone={onClose} />
+            <Actions job={job} onReject={onReject} />
+          </>
+        )
+      }
     >
       {job ? (
         <Body job={job} focus={focus ?? null} />
@@ -650,6 +657,63 @@ function RejectPrintButton({ job, onReject }: { job: JobView; onReject: (job: Re
     <Button kind="danger" icon="x" onClick={() => onReject({ code: job.code, title: job.title, owner: job.owner.name })}>
       Reject print
     </Button>
+  );
+}
+
+/**
+ * Delete the whole print for good: its files, and its copies on any plate that isn't printing. Asks first.
+ * Quiet in the corner of the footer; not while a copy is on a printer.
+ */
+function DeletePrint({ job, onDone }: { job: JobView; onDone: () => void }) {
+  const toast = useToast();
+  const remove = useDeleteJob();
+  const [asking, setAsking] = useState(false);
+  useEffect(() => setAsking(false), [job.code]);
+  const printing = job.parts.some((p) => p.counts.printing > 0);
+  const lock = printing ? "A copy is printing. Stop it first." : null;
+  return (
+    <>
+      {lock ? (
+        <Tip text={lock}>
+          <span className="mr-auto inline-flex" tabIndex={0} aria-label={`Delete print: ${lock}`}>
+            <IconButton icon="trash" label="Delete print" disabled tabIndex={-1} />
+          </span>
+        </Tip>
+      ) : (
+        <IconButton icon="trash" label="Delete print" className="mr-auto text-fail-deep" onClick={() => setAsking(true)} />
+      )}
+      <Dialog
+        open={asking}
+        onClose={() => setAsking(false)}
+        title={`Delete ${job.code}?`}
+        footer={
+          <>
+            <Button onClick={() => setAsking(false)}>Keep it</Button>
+            <Button
+              kind="danger"
+              icon="trash"
+              busy={remove.isPending && "Deleting"}
+              onClick={() =>
+                remove.mutate(job.code, {
+                  onSuccess: () => {
+                    setAsking(false);
+                    onDone();
+                  },
+                  onError: (e) => toast.oops(e),
+                })
+              }
+            >
+              Delete print
+            </Button>
+          </>
+        }
+      >
+        <p className="text-quiet">
+          <span className="font-semibold text-text">{job.title}</span> by {job.owner.name} goes for good: its files, and its copies on any plate that isn't printing.
+          It can't be brought back.
+        </p>
+      </Dialog>
+    </>
   );
 }
 

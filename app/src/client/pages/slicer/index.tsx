@@ -40,7 +40,7 @@ export default function SlicerPage() {
 
 /** Under the drop area: the plates you made, what is on the go first, with a search. */
 function MyPlates() {
-  const plates = usePlates({ mine: true, includeCancelled: true });
+  const plates = usePlates({ mine: true });
   // Live printer news, for each card's print button (is the printer there, and free?).
   const printers = usePrinters();
   const printerOf = useMemo(() => new Map((printers.data ?? []).map((p) => [p.id, p])), [printers.data]);

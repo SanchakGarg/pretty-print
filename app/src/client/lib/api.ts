@@ -135,7 +135,7 @@ export const queryClient = new QueryClient({
 /* ---------- query keys ---------- */
 
 /** `mine`: only plates you made (always so for a maker). */
-export type PlateFilter = { status?: PlateStatus; includeCancelled?: boolean; mine?: boolean };
+export type PlateFilter = { status?: PlateStatus; mine?: boolean };
 
 export const keys = {
   me: ["me"] as const,
@@ -386,6 +386,22 @@ export const useAddParts = () =>
 export const useUpdateJob = () =>
   useJobChange(({ code, ...update }: { code: string } & JobUpdate) => request<JobView>(`/jobs/${encodeURIComponent(code)}`, { method: "PATCH", json: update }));
 
+/** Admins: delete a print for good, with its files and its copies on any plate that isn't printing. 409 while it prints. */
+export const useDeleteJob = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => request<{ ok: true }>(`/jobs/${encodeURIComponent(code)}`, { method: "DELETE" }),
+    // Like a deleted plate: never asked for again while its drawer slides away, then dropped.
+    onSuccess: (_done, code) => void setTimeout(() => client.removeQueries({ queryKey: keys.job(code), type: "inactive" }), 1000),
+    onSettled: (_done, _error, code) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["jobs"], predicate: (q) => !sameKey(q.queryKey, keys.job(code)) }),
+        client.invalidateQueries({ queryKey: keys.queue }),
+        client.invalidateQueries({ queryKey: ["plates"] }),
+      ]),
+  });
+};
+
 /** Admins: change one part's quantity, material or colour. `n` is the part's number in its job (J-XXXXX-n). */
 export const useUpdatePart = () =>
   useJobChange(({ code, n, ...update }: { code: string; n: number } & PartUpdate) =>
@@ -481,7 +497,7 @@ export const savePartPicture = (partId: string, png: Blob) => request<{ ok: true
 export const usePlates = (filter: PlateFilter = {}) =>
   useQuery({
     queryKey: keys.plates(filter),
-    queryFn: () => request<PlateView[]>(`/plates${search({ status: filter.status, include: filter.includeCancelled ? "cancelled" : undefined, mine: filter.mine ? "1" : undefined })}`),
+    queryFn: () => request<PlateView[]>(`/plates${search({ status: filter.status, mine: filter.mine ? "1" : undefined })}`),
   });
 
 /** On a printer now, it is asked again every 15 s too, in case a live update went missing. */
@@ -517,14 +533,29 @@ export const useCreatePlates = () => usePlateChange((input: NewPlatesInput) => r
 export const useUpdatePlate = () =>
   usePlateChange(({ code, plate }: { code: string; plate: PlateUpdate }) => request<PlateDetail>(`/plates/${encodeURIComponent(code)}`, { method: "PUT", json: plate }));
 
-/** Set a plate's status by hand; "cancelled" takes it apart. No printer starts or stops. */
+/** Set a plate's status by hand. No printer starts or stops. */
 export const usePlateStatus = () =>
   usePlateChange(({ code, status, reason }: { code: string; status: SettablePlateStatus; reason?: string }) =>
     request<PlateDetail>(`/plates/${encodeURIComponent(code)}/status`, { method: "PATCH", json: { status, ...(reason ? { reason } : {}) } }),
   );
 
-/** Take a plate apart: its copies go back to waiting. Not while it prints, nor once printed. */
-export const useTakeApart = () => usePlateChange((code: string) => request<PlateDetail>(`/plates/${encodeURIComponent(code)}`, { method: "DELETE" }));
+const sameKey = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Delete a plate: its copies go back to waiting, and the plate is gone for good. Not while it prints, nor once printed. */
+export const useTakeApart = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) => request<{ ok: true; deleted: true }>(`/plates/${encodeURIComponent(code)}`, { method: "DELETE" }),
+    // The deleted plate is never asked for again (it would 404): its page is left, then it is dropped.
+    onSuccess: (_done, code) => void setTimeout(() => client.removeQueries({ queryKey: keys.plate(code), type: "inactive" }), 1000),
+    onSettled: (_done, _error, code) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ["plates"], predicate: (q) => !sameKey(q.queryKey, keys.plate(code)) }),
+        client.invalidateQueries({ queryKey: ["jobs"] }),
+        client.invalidateQueries({ queryKey: keys.queue }),
+      ]),
+  });
+};
 
 export const useRetryPlate = () => usePlateChange((code: string) => request<PlateDetail>(`/plates/${encodeURIComponent(code)}/retry`, { method: "POST" }));
 

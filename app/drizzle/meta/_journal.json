@@ -169,6 +169,13 @@
       "when": 1798299678573,
       "tag": "0023_old_reaper",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798300914728,
+      "tag": "0024_delete_cancelled_plates",
+      "breakpoints": true
     }
   ]
 }

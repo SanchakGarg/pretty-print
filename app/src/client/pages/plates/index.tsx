@@ -43,8 +43,8 @@ export default function Plates() {
   const asked = params.get("show") as Show | null;
   const show: Show = asked && SHOWS.includes(asked) ? asked : "active";
   const menus = { material: params.get("material"), colour: params.get("colour"), printer: params.get("printer") };
-  // One list with the taken-apart ones too, so every tab can be counted from it.
-  const plates = usePlates({ includeCancelled: true });
+  // One list, so every tab can be counted from it.
+  const plates = usePlates();
   // Live printer news, for each card's print button (is the printer there, and free?).
   const printers = usePrinters();
   const printerOf = useMemo(() => new Map((printers.data ?? []).map((p) => [p.id, p])), [printers.data]);

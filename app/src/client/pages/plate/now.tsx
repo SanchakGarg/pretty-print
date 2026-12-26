@@ -390,19 +390,19 @@ function Failed({ plate }: { plate: PlateDetail }) {
   );
 }
 
-/** Not printing it after all: its copies go back to waiting. Asks first. */
+/** Not printing it after all: the plate is deleted and its copies go back to waiting. Asks first, then leaves the page. */
 function TakeApart({ plate }: { plate: PlateDetail }) {
   const go = useNavigate();
   const homes = useHomes();
   const [asking, setAsking] = useState(false);
-  useOffer("takeApart", { label: "Take apart", run: () => setAsking(true) });
+  useOffer("takeApart", { label: "Delete plate…", run: () => setAsking(true) });
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-rule bg-well px-5 py-3 sm:px-6">
       <span className="text-[0.84rem] text-quiet">Not printing it after all?</span>
       <Button kind="danger" size="s" icon="trash" onClick={() => setAsking(true)}>
-        Take apart
+        Delete plate
       </Button>
-      <TakeApartDialog plate={plate} open={asking} onClose={() => setAsking(false)} onDone={() => void go(homes.plates.to)} />
+      <TakeApartDialog plate={plate} open={asking} onClose={() => setAsking(false)} onDone={() => void go(homes.plates.to, { replace: true })} />
     </div>
   );
 }
