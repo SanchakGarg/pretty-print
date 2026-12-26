@@ -30,6 +30,8 @@ export type AgainPart = {
   title: string;
   state: JobState;
   rejected: boolean;
+  /** Split into pieces since: it is not a part of its print any more. */
+  retired?: boolean;
   paint: PartPaint;
   /** Where each of its copies sat. */
   matrices: number[][];
@@ -38,7 +40,8 @@ export type AgainPart = {
 };
 
 /** Why a part was left out, in a few words. Only parts the extras rules turn away get here. */
-function leftWhy(part: Pick<AgainPart, "state" | "rejected">): string {
+function leftWhy(part: Pick<AgainPart, "state" | "rejected" | "retired">): string {
+  if (part.retired) return "it was split into pieces";
   switch (part.state) {
     case "review":
       return "its print is in review";
@@ -65,7 +68,7 @@ export function againPlan(parts: readonly AgainPart[]): { kept: NewPlateInput["p
     const free = part.free ?? 0;
     const copies = part.state === "active" && !part.rejected ? Math.min(free, part.matrices.length) : 0;
     const extras = part.matrices.length - copies;
-    const refused = refusal({ code: part.code, jobCode: part.jobCode, state: part.state, rejected: part.rejected, free }, { copies, extras });
+    const refused = refusal({ code: part.code, jobCode: part.jobCode, state: part.state, rejected: part.rejected, retired: part.retired, free }, { copies, extras });
     if (refused) left.push({ partCode: part.code, jobCode: part.jobCode, title: part.title, why: leftWhy(part) });
     else kept.push({ partId: part.partId, paint: part.paint, matrices: part.matrices, extras });
   }
@@ -137,7 +140,7 @@ export async function printAgain(plate: PlateRow, adminId: string): Promise<{ id
     const made = await inTransaction(async (tx) => {
       // Each part's row, held: its print cannot be rejected or cancelled while this plate is made.
       const rows = await tx
-        .select({ id: jobParts.id, rejectedAt: jobParts.rejectedAt, state: jobs.state })
+        .select({ id: jobParts.id, rejectedAt: jobParts.rejectedAt, retiredAt: jobParts.retiredAt, state: jobs.state })
         .from(jobParts)
         .innerJoin(jobs, eq(jobs.id, jobParts.jobId))
         .where(inArray(jobParts.id, ids))
@@ -153,6 +156,7 @@ export async function printAgain(plate: PlateRow, adminId: string): Promise<{ id
           title: job.title,
           state: now.get(part.id)?.state ?? "withdrawn",
           rejected: Boolean(now.get(part.id)?.rejectedAt),
+          retired: Boolean(now.get(part.id)?.retiredAt),
           paint,
           matrices: plate.objects.filter((o) => o.partId === part.id).map((o) => o.matrix),
           free: waiting.get(part.id) ?? 0,

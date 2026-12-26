@@ -7,6 +7,8 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 
 import type { ModelFormat } from "@shared/geometry/types";
 
+import { convertStep } from "./models";
+
 /**
  * Two volumes, both shared with the slicer and never in the web root:
  *
@@ -53,25 +55,32 @@ export function dataPath(relative: string): string {
 /** Stored paths of uploaded models: "models/<uuid>.stl". */
 export const MODEL_PATH_RE = /^models\/([0-9a-f-]{36})\.(stl|3mf)$/;
 
-export function formatFromName(name: string): ModelFormat | null {
+/** Stored STEP sources: "models/<uuid>.step", next to the "models/<uuid>.3mf" made from them. */
+export const STEP_PATH_RE = /^models\/([0-9a-f-]{36})\.step$/;
+
+/** What a name's extension says it is: a model as it is, or a STEP file that gets converted to a 3MF. */
+export function formatFromName(name: string): ModelFormat | "step" | null {
   const ext = path.extname(name).toLowerCase();
   if (ext === ".stl") return "stl";
   if (ext === ".3mf") return "3mf";
+  if (ext === ".step" || ext === ".stp") return "step";
   return null;
 }
 
 /**
  * Check the bytes, not the name. A 3MF is a zip (PK\x03\x04). An STL is
  * either ASCII ("solid" … "facet") or binary, where the triangle count in the
- * header must match the file size exactly.
+ * header must match the file size exactly. A STEP file starts "ISO-10303-21;".
  */
-export function sniffFormat(file: string, claimed: ModelFormat): boolean {
+export function sniffFormat(file: string, claimed: ModelFormat | "step"): boolean {
   const fd = fs.openSync(file, "r");
   try {
     const head = Buffer.alloc(512);
     const read = fs.readSync(fd, head, 0, 512, 0);
     const size = fs.fstatSync(fd).size;
     if (claimed === "3mf") return read >= 4 && head.readUInt32LE(0) === 0x04034b50;
+    // A STEP file opens with ISO-10303-21; (after an optional byte order mark and blank space).
+    if (claimed === "step") return head.subarray(0, read).toString("latin1").replace(/^(?:\xEF\xBB\xBF)?\s*/, "").startsWith("ISO-10303-21;");
     if (size >= 84) {
       const triangles = head.readUInt32LE(80);
       if (84 + triangles * 50 === size) return true;
@@ -99,14 +108,17 @@ export class UploadError extends Error {
 export async function saveUpload(
   body: WebReadableStream<Uint8Array>,
   originalName: string,
-): Promise<{ id: string; relPath: string; bytes: number; format: ModelFormat }> {
-  const format = formatFromName(originalName);
-  if (!format) throw new UploadError("Only .stl and .3mf files can be printed here.", 415);
+): Promise<{ id: string; relPath: string; bytes: number; format: ModelFormat; source: string | null }> {
+  const kind = formatFromName(originalName);
+  if (!kind) throw new UploadError("Only .stl, .3mf and .step files can be printed here.", 415);
 
   fs.mkdirSync(MODELS_DIR, { recursive: true });
   const id = crypto.randomUUID();
+  // A STEP file is kept as it is (to download) and read from a 3MF made from it, the same uuid.
+  const format: ModelFormat = kind === "step" ? "3mf" : kind;
+  const source = kind === "step" ? `${MODELS_PREFIX}${id}.step` : null;
   const relPath = `${MODELS_PREFIX}${id}.${format}`;
-  const full = dataPath(relPath);
+  const full = dataPath(source ?? relPath);
 
   let bytes = 0;
   const limiter = new Transform({
@@ -131,11 +143,21 @@ export async function saveUpload(
     fs.rmSync(full, { force: true });
     throw new UploadError("That file is empty.");
   }
-  if (!sniffFormat(full, format)) {
+  if (!sniffFormat(full, kind)) {
     fs.rmSync(full, { force: true });
-    throw new UploadError(`That file does not look like a real .${format}.`, 415);
+    throw new UploadError(`That file does not look like a real .${kind === "step" ? "step" : format}.`, 415);
   }
-  return { id, relPath, bytes, format };
+  if (source) {
+    try {
+      fs.writeFileSync(dataPath(relPath), await convertStep(new Uint8Array(fs.readFileSync(full))), { flag: "wx" });
+    } catch (error) {
+      fs.rmSync(full, { force: true });
+      fs.rmSync(dataPath(relPath), { force: true });
+      throw new UploadError(`That STEP file would not open: ${(error as Error).message.replace(/\.$/, "")}.`, 422);
+    }
+    return { id, relPath, bytes: fs.statSync(dataPath(relPath)).size, format, source };
+  }
+  return { id, relPath, bytes, format, source: null };
 }
 
 /** Copy a file onto the models volume (the demo seed's models). */

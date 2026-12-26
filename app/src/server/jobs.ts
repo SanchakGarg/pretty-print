@@ -56,8 +56,10 @@ export type LoadedJob = { job: Job; owner: Person; parts: Array<JobPart & { obje
  * Jobs with their owner, parts, and every object of theirs on any plate.
  * Extra copies (reprints an admin added) are left out: they are not the
  * job's, so they never count towards it and its owner never sees them.
+ * Retired parts (a whole that was split into pieces, or pieces joined back) are
+ * left out unless `retired` asks for them.
  */
-export async function loadJobs(where?: SQL): Promise<LoadedJob[]> {
+export async function loadJobs(where?: SQL, opts: { retired?: boolean } = {}): Promise<LoadedJob[]> {
   const rows = await db
     .select({ job: jobs, owner: { id: users.id, code: users.code, name: users.name, avatarSeed: users.avatarSeed } })
     .from(jobs)
@@ -69,7 +71,7 @@ export async function loadJobs(where?: SQL): Promise<LoadedJob[]> {
   const partRows = await db
     .select()
     .from(jobParts)
-    .where(where ? inArray(jobParts.jobId, ids) : undefined)
+    .where(and(where ? inArray(jobParts.jobId, ids) : undefined, opts.retired ? undefined : isNull(jobParts.retiredAt)))
     .orderBy(asc(jobParts.n));
   const partIds = partRows.map((p) => p.id);
   const objectRows: ObjectOnPlate[] = partIds.length
@@ -124,7 +126,7 @@ export async function queuePlaceMap(): Promise<Map<string, number>> {
     // Extra copies are not the job's: they hold no place.
     .leftJoin(plateObjects, and(eq(plateObjects.partId, jobParts.id), eq(plateObjects.extra, false)))
     .leftJoin(plates, eq(plates.id, plateObjects.plateId))
-    .where(isNull(jobParts.rejectedAt))
+    .where(and(isNull(jobParts.rejectedAt), isNull(jobParts.retiredAt)))
     .groupBy(jobParts.id, jobs.id);
   const byJob = new Map<string, { id: string; code: string; state: "active"; createdAt: Date; counts: Counts }>();
   for (const r of rows) {
@@ -142,7 +144,7 @@ export async function queuePlaceMap(): Promise<Map<string, number>> {
 
 const COPY_ORDER = { printed: 0, printing: 1, planned: 2, waiting: 3 } as const;
 
-function toPartView(jobCode: string, part: LoadedJob["parts"][number]): PartView {
+export function toPartView(jobCode: string, part: LoadedJob["parts"][number]): PartView {
   const holding = part.objects.filter((o) => PLATE_COUNTS_AS[o.plateStatus]);
   const byHand = part.rejectedAt ? 0 : part.printedByHand;
   const counts = partCounts(
@@ -390,6 +392,6 @@ export async function resumeWeighing() {
     .select({ id: jobParts.id })
     .from(jobParts)
     .innerJoin(jobs, eq(jobs.id, jobParts.jobId))
-    .where(and(eq(jobParts.weighState, "pending"), inArray(jobs.state, ["review", "active"])));
+    .where(and(eq(jobParts.weighState, "pending"), isNull(jobParts.retiredAt), inArray(jobs.state, ["review", "active"])));
   for (const { id } of rows) await weighPart(id);
 }

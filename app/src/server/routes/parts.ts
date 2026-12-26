@@ -5,10 +5,12 @@ import { db } from "@server/db";
 import { jobParts, jobs, type JobPart } from "@server/db/schema";
 import { announce } from "@server/events";
 import { HttpError, notFound, sendFile, signedIn, uuidParam, viewer } from "@server/http";
+import { piecesOf } from "@server/part-pieces";
 import { SlicerError, canonicalMesh } from "@server/slicer";
+import { joinPart, splitPart } from "@server/split";
 import { dataPath, removeStored, savePicture } from "@server/storage";
 
-/** A part, if this person may see it: one of their own jobs', or any for an admin. */
+/** A part, if this person may see it: one of their own jobs', or any for an admin. Retired parts too: their files stay for undo and history. */
 async function partFor(c: Context): Promise<JobPart> {
   const who = await viewer(c);
   const [row] = await db
@@ -27,12 +29,41 @@ export const partRoutes = new Hono()
   /** The model as uploaded. */
   .get("/:id/model", async (c) => {
     const part = await partFor(c);
-    const filename = part.modelName.replace(/[^\w.\- ]+/g, "_");
+    // A STEP upload's model is the 3MF made from it, so it is not named .step.
+    const name = part.sourcePath ? part.modelName.replace(/\.[^./\\]*$/, "") + ".3mf" : part.modelName;
+    const filename = name.replace(/[^\w.\- ]+/g, "_");
     return sendFile(dataPath(part.modelPath), {
       "content-type": "application/octet-stream",
       "content-disposition": `${c.req.query("download") != null ? "attachment" : "inline"}; filename="${filename}"`,
       "cache-control": "private, max-age=3600",
     });
+  })
+
+  /** The STEP file the model was made from, as uploaded. */
+  .get("/:id/source", async (c) => {
+    const part = await partFor(c);
+    if (!part.sourcePath) throw notFound();
+    const filename = part.modelName.replace(/[^\w.\- ]+/g, "_");
+    return sendFile(dataPath(part.sourcePath), {
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="${filename}"`,
+      "cache-control": "private, max-age=3600",
+    });
+  })
+
+  /** The separate bodies in the model, worked out once and kept. None listed when the file will not read. */
+  .get("/:id/pieces", async (c) => c.json(await piecesOf(await partFor(c))))
+
+  /** Split to objects: the part becomes one part per piece, here and on the saved plates that held it. */
+  .post("/:id/split", async (c) => {
+    const who = await viewer(c);
+    return c.json(await splitPart(who, uuidParam(c)));
+  })
+
+  /** Undo a split (id is the whole): the pieces are retired and the whole is back. */
+  .post("/:id/join", async (c) => {
+    const who = await viewer(c);
+    return c.json(await joinPart(who, uuidParam(c)));
   })
 
   /**

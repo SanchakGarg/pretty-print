@@ -34,7 +34,7 @@ export const uploadRoutes = new Hono()
     if (!rawName || !c.req.raw.body) throw new HttpError(400, "No file arrived. Try again.");
     const name = decodeURIComponent(rawName).slice(0, 200);
     const saved = await saveUpload(c.req.raw.body as unknown as WebReadableStream<Uint8Array>, name);
-    return c.json({ id: saved.id, path: saved.relPath, name, bytes: saved.bytes, format: saved.format } satisfies Upload, 201);
+    return c.json({ id: saved.id, path: saved.relPath, name, bytes: saved.bytes, format: saved.format, source: saved.source } satisfies Upload, 201);
   })
 
   /** How heavy one copy will be. No time in the answer: members are not told any. */

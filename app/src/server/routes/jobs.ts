@@ -9,8 +9,9 @@ import { jobParts, jobs, plateObjects, plates } from "@server/db/schema";
 import { announce } from "@server/events";
 import { HttpError, body, notFound, signedIn, viewer } from "@server/http";
 import { withCode } from "@server/ids";
+import { warmPieces } from "@server/part-pieces";
 import { findJob, listJobs, toJobView, viewJobByCode, weighPart } from "@server/jobs";
-import { MODEL_PATH_RE, dataPath, removeStored } from "@server/storage";
+import { MODEL_PATH_RE, STEP_PATH_RE, dataPath, removeStored } from "@server/storage";
 import type { AddPartsInput, JobQuery, JobUpdate, NewJobInput, PartRejection, PartUpdate } from "@shared/api";
 import { choosableColour, choosableFilament, colourOf } from "@shared/filaments";
 import { canSlice } from "@shared/roles";
@@ -28,6 +29,8 @@ const NewPart = z.object({
     name: z.string().min(1).max(200),
     bytes: z.number().int().positive(),
     format: z.enum(["stl", "3mf"]),
+    /** The STEP file the model was made from, when it was. */
+    source: z.string().regex(STEP_PATH_RE, "That file is not one of ours. Add it again.").nullish(),
   }),
   quantity: Quantity,
   material: z.string().refine((id) => choosableFilament(id) !== null, "Pick a material the printers have."),
@@ -54,6 +57,7 @@ function checkParts(list: z.infer<typeof NewPart>[]) {
     const colour = choosableColour(part.material, part.colourName);
     if (!colour) fields[`parts.${i}.colourName`] = "Pick a colour.";
     if (!part.upload.path.includes(part.upload.id) || !fs.existsSync(dataPath(part.upload.path))) fields[`parts.${i}.upload`] = "This file has gone missing. Add it again.";
+    else if (part.upload.source && (!part.upload.source.includes(part.upload.id) || !fs.existsSync(dataPath(part.upload.source)))) fields[`parts.${i}.upload`] = "This file has gone missing. Add it again.";
     return { part, colour: colour! };
   });
   if (Object.keys(fields).length) throw new HttpError(400, Object.values(fields)[0]!, fields);
@@ -69,6 +73,7 @@ const partRows = (jobId: string, parts: ReturnType<typeof checkParts>, after = 0
     modelName: part.upload.name,
     modelBytes: part.upload.bytes,
     modelFormat: part.upload.format,
+    sourcePath: part.upload.source ?? null,
     size: part.size ?? null,
     grams: part.grams ?? null,
     weighState: part.grams != null ? ("done" as const) : ("pending" as const),
@@ -149,7 +154,10 @@ export const jobRoutes = new Hono()
         }),
       ),
     );
-    for (const p of job.inserted) if (p.weighState === "pending") void weighPart(p.id);
+    for (const p of job.inserted) {
+      if (p.weighState === "pending") void weighPart(p.id);
+      void warmPieces(p.id);
+    }
     announce("jobs", "queue");
     return c.json(await viewJobByCode(job.row.code, owner), 201);
   })
@@ -177,7 +185,10 @@ export const jobRoutes = new Hono()
       await tx.update(jobs).set({ updatedAt: new Date() }).where(eq(jobs.id, loaded.job.id));
       return rows;
     });
-    for (const p of inserted) if (p.weighState === "pending") void weighPart(p.id);
+    for (const p of inserted) {
+      if (p.weighState === "pending") void weighPart(p.id);
+      void warmPieces(p.id);
+    }
     announce("jobs", "queue");
     return c.json(await viewJobByCode(loaded.job.code, who), 201);
   })

@@ -205,9 +205,10 @@ const REPRINTABLE: readonly JobState[] = ["active", "done"];
  * Why a part cannot go on a plate as asked, or null if it can. `free` is how
  * many of its copies are waiting. Pure: claimCopies asks it once it holds the rows.
  */
-export function refusal(part: { code: string; jobCode: string; state: JobState; rejected: boolean; free: number }, want: number | Want): string | null {
+export function refusal(part: { code: string; jobCode: string; state: JobState; rejected: boolean; free: number; retired?: boolean }, want: number | Want): string | null {
   const { copies, extras } = asWant(want);
   if (copies <= 0 && extras <= 0) return null;
+  if (part.retired) return `${part.code} was split into pieces, so it cannot go on a plate.`;
   if (copies > 0 && part.state === "done") return `${part.jobCode} is done, so only extra copies of it can go on a plate.`;
   const allowed: readonly JobState[] = copies > 0 ? ["active"] : REPRINTABLE;
   if (!allowed.includes(part.state)) return `${part.jobCode} is ${STATE_WORDS[part.state]}, so it cannot go on a plate.`;
@@ -229,7 +230,7 @@ export async function claimCopies(tx: Tx, wants: ReadonlyMap<string, number | Wa
   const ids = [...wants.keys()].sort();
   if (ids.length === 0) return;
   const rows = await tx
-    .select({ id: jobParts.id, n: jobParts.n, quantity: jobParts.quantity, printedByHand: jobParts.printedByHand, rejectedAt: jobParts.rejectedAt, jobCode: jobs.code, state: jobs.state })
+    .select({ id: jobParts.id, n: jobParts.n, quantity: jobParts.quantity, printedByHand: jobParts.printedByHand, rejectedAt: jobParts.rejectedAt, retiredAt: jobParts.retiredAt, jobCode: jobs.code, state: jobs.state })
     .from(jobParts)
     .innerJoin(jobs, eq(jobs.id, jobParts.jobId))
     .where(inArray(jobParts.id, ids))
@@ -252,7 +253,7 @@ export async function claimCopies(tx: Tx, wants: ReadonlyMap<string, number | Wa
   const heldOf = new Map(held.map((h) => [h.partId, h.n]));
   for (const row of rows) {
     const why = refusal(
-      { code: partCode(row.jobCode, row.n), jobCode: row.jobCode, state: row.state, rejected: Boolean(row.rejectedAt), free: row.quantity - row.printedByHand - (heldOf.get(row.id) ?? 0) },
+      { code: partCode(row.jobCode, row.n), jobCode: row.jobCode, state: row.state, rejected: Boolean(row.rejectedAt), retired: Boolean(row.retiredAt), free: row.quantity - row.printedByHand - (heldOf.get(row.id) ?? 0) },
       wants.get(row.id)!,
     );
     if (why) throw new HttpError(409, why);
