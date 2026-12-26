@@ -7,7 +7,7 @@ import { PRINTER_PICTURE, pngSize, printerPictureProblem } from "@server/bambu/p
 import { sendCommand } from "@server/bambu/send";
 import { db } from "@server/db";
 import { jobParts, jobs, plateObjects, plateParts, plates, type User } from "@server/db/schema";
-import { ArrangeBody, arrangeOnBed } from "@server/arrange";
+import { ArrangeBody, OrientBody, arrangeOnBed, orientOnBed } from "@server/arrange";
 import { announce } from "@server/events";
 import { HttpError, body, notFound, sendFile, slicerOnly, viewer } from "@server/http";
 import { normaliseCode } from "@server/ids";
@@ -295,6 +295,8 @@ export const plateRoutes = new Hono()
 
   /** Lay objects out with the printer's slicer's arranger (Bambu Studio or OrcaSlicer). Nothing is saved. */
   .post("/arrange", async (c) => c.json(await arrangeOnBed(await body(c, ArrangeBody))))
+  /** Turn objects with the printer's slicer's Auto orient. Nothing is saved. */
+  .post("/orient", async (c) => c.json(await orientOnBed(await body(c, OrientBody))))
 
   .get("/:code", async (c) => c.json(toPlateDetail(await need(c))))
 

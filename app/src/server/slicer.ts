@@ -241,6 +241,15 @@ export function arrangeObjects(request: ArrangeRequest) {
   );
 }
 
+export type OrientRequest = { machine: string; engine?: "bambu" | "orca"; process: string; bedType: string; objects: Array<{ file: string; matrix: number[] }> };
+/** By position in `objects`: each one's matrix once the slicer turned it the way it prints best. */
+export type OrientAnswer = { placements: Array<{ index: number; matrix: number[] }> };
+
+/** Turn objects with the slicer's own Auto orient. Takes a second or two. */
+export function orientObjects(request: OrientRequest) {
+  return call<OrientAnswer>("/orient", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) }, 2 * 60_000);
+}
+
 /** What the slicer says about one job. "unknown": it has not been sent yet, or was forgotten. */
 export type SliceProgress = {
   state: "waiting" | "slicing" | "done" | "failed" | "unknown";

@@ -310,13 +310,18 @@ describe("the plate builder's menus", () => {
     expect(labels(tidyMenu(objectMenu(1, { ...act, tools: false, keys })))).toEqual(["Remove"]);
     expect(objectMenu(0, { ...act, tools: true, keys })).toEqual([]);
   });
-  it("the empty bed: select all, arrange, undo, redo, add parts", () => {
-    const act = { selectAll: vi.fn(), arrange: vi.fn(), undo: vi.fn(), redo: vi.fn(), add: vi.fn() };
+  it("the empty bed: select all, arrange, orient, undo, redo, add parts", () => {
+    const act = { selectAll: vi.fn(), arrange: vi.fn(), orient: vi.fn(), undo: vi.fn(), redo: vi.fn(), add: vi.fn() };
     const items = bedMenu({ objects: 4, canUndo: true, canRedo: false, arrangeOff: null }, keys, act);
-    expect(labels(tidyMenu(items))).toEqual(["Select all", "Auto-arrange", "—", "Undo", "Redo", "—", "Add parts"]);
+    expect(labels(tidyMenu(items))).toEqual(["Select all", "Auto-arrange", "Auto orient everything", "—", "Undo", "Redo", "—", "Add parts"]);
     expect(find(items, "Redo")?.disabled).toBe(true);
     expect(find(items, "Undo")).toMatchObject({ disabled: false, keys: "⌘Z" });
     expect(find(bedMenu({ objects: 4, canUndo: true, canRedo: true, arrangeOff: "Loading the models" }, keys, act), "Auto-arrange")?.disabled).toBe("Loading the models");
+  });
+  it("offers Auto orient for the objects picked, when the builder gives it", () => {
+    const onOrient = vi.fn();
+    expect(find(objectMenu(2, { ...act, tools: true, keys, onOrient, orientOff: null }), "Auto orient 2 objects")).toMatchObject({ keys: "O", disabled: false });
+    expect(find(objectMenu(1, { ...act, tools: true, keys }), "Auto orient")).toBeUndefined();
   });
   it("writes the keys for a Mac or not", () => {
     expect(keyWords(true)).toMatchObject({ all: "⌘A", redo: "⇧⌘Z" });

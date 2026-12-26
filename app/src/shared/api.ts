@@ -476,6 +476,10 @@ export type ArrangeInput = {
 };
 /** Where each object goes (raw mesh → plate, same convention as the input). `left` names the keys that did not fit on the bed. */
 export type ArrangeResult = { placements: Array<{ key: string; matrix: number[] }>; left: string[]; /** The space really left, in mm: more than asked when supports or a brim need it. */ spacing?: number };
+/** POST /plates/orient: objects to turn the way the printer's slicer thinks they print best (raw mesh → plate, as in ArrangeInput). */
+export type OrientInput = { printerCode: string; objects: Array<{ key: string; partId: string; matrix: number[] }> };
+/** Each object's matrix once turned. Only the turn is meant to be kept: the plate builder leaves objects where they stand. */
+export type OrientResult = { placements: Array<{ key: string; matrix: number[] }> };
 /** POST /plates/:code/slice, for a plate not sliced yet: with `send`, it goes to its printer once sliced. */
 export type SliceInput = { send?: SendInput };
 /** A part of a printed plate that could not come along when it was printed again, and why. */

@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
-import { moved, movement, readArranged } from "../../slicer/src/arrange.js";
+import { fitMatrix, moved, movement, readArranged } from "../../slicer/src/arrange.js";
 
 /** A 10 × 4 × 6 box's eight corners, centred on the origin the way Bambu Studio leaves a loaded mesh. */
 const corners = [-5, 5].flatMap((x) => [-2, 2].flatMap((y) => [-3, 3].map((z) => [x, y, z] as const)));
@@ -115,5 +115,20 @@ describe("reading an exported 3MF", () => {
     expect(after[12]).toBeCloseTo(60, 6);
     expect(after[13]).toBeCloseTo(70, 6);
     expect(after[14]).toBeCloseTo(3, 6);
+  });
+});
+
+describe("reading back an Auto orient", () => {
+  it("finds the matrix that tipped and moved the vertices, tilt included", () => {
+    const raw = Float64Array.from([0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 30, 5, 5, 5]);
+    // A quarter turn about X (y → z, z → −y), then a shift.
+    const after = new Float64Array(raw.length);
+    for (let i = 0; i < raw.length; i += 3) [after[i], after[i + 1], after[i + 2]] = [raw[i]! + 100, -raw[i + 2]! + 50, raw[i + 1]! + 7];
+    const { matrix, residual } = fitMatrix(raw, after);
+    expect(matrix.map((v) => Math.round(v * 1e6) / 1e6 + 0)).toEqual([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 100, 50, 7, 1]);
+    expect(residual).toBeLessThan(1e-6);
+  });
+  it("refuses vertices that do not match", () => {
+    expect(() => fitMatrix(Float64Array.from([0, 0, 0]), Float64Array.from([0, 0, 0, 1, 1, 1]))).toThrow();
   });
 });

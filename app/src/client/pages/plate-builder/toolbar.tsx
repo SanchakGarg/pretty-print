@@ -87,6 +87,7 @@ export function Toolbar({
   onUndo,
   onRedo,
   arrange,
+  orient,
   status,
   toolOff,
   below,
@@ -104,6 +105,8 @@ export function Toolbar({
   onUndo: () => void;
   onRedo: () => void;
   arrange: ArrangeBar;
+  /** The slicer's Auto orient: on the picked objects, or everything. */
+  orient: { off: string | null; slicer: string; run: () => void };
   /** The line under the buttons. */
   status: ReactNode;
   /** Why a tool can't be used on this printer (Paint colour needs several nozzles), whatever is picked. */
@@ -132,6 +135,14 @@ export function Toolbar({
         <BarButton icon="undo" label="Undo" keys="Ctrl or ⌘ Z" hint="Step back" why={canUndo ? null : "Nothing to undo"} onClick={onUndo} />
         <BarButton icon="redo" label="Redo" keys="Shift Ctrl or ⌘ Z" hint="Step forward" why={canRedo ? null : "Nothing to redo"} onClick={onRedo} />
         <Divider />
+        <BarButton
+          icon="sparkle"
+          label="Auto orient"
+          keys="O"
+          hint={`${orient.slicer} turns ${count ? "the picked objects" : "everything"} the way ${count === 1 ? "it prints" : "they print"} best`}
+          why={orient.off}
+          onClick={orient.run}
+        />
         <ArrangeButton {...arrange} />
       </div>
     </div>

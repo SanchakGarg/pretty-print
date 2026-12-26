@@ -13,6 +13,8 @@ import type {
   ApiError,
   ArrangeInput,
   ArrangeResult,
+  OrientInput,
+  OrientResult,
   AvatarInput,
   RoleInput,
   CatalogueModel,
@@ -551,6 +553,11 @@ export const plateFileUrl = (code: string) => `/api/plates/${encodeURIComponent(
 /** The printer's slicer's arranger (Bambu Studio or OrcaSlicer): where each object should go. Nothing is saved. */
 export function arrangePlate(input: ArrangeInput): Promise<ArrangeResult> {
   return request<ArrangeResult>("/plates/arrange", { method: "POST", json: input });
+}
+
+/** The printer's slicer's Auto orient: how each object should be turned. Nothing is saved. */
+export function orientPlate(input: OrientInput): Promise<OrientResult> {
+  return request<OrientResult>("/plates/orient", { method: "POST", json: input });
 }
 
 export const savePlatePicture = (code: string, png: Blob) => request<{ ok: true }>(`/plates/${encodeURIComponent(code)}/picture`, { method: "PUT", body: png });

@@ -8,7 +8,7 @@ import { ENGINES, listCatalogue, listPresets, materializePreset, presetsFor, rel
 import { extruderPlan, remapPaint } from "./extruder.js";
 import { createProgress, createTiming } from "./progress.js";
 import { readSliceInfo } from "./threemf.js";
-import { moved, movement, readArranged } from "./arrange.js";
+import { fitMatrix, moved, movement, readArranged } from "./arrange.js";
 import { readCanonicalMesh, readMesh, toBinaryStl, writePlate3mf } from "./mesh.js";
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -529,6 +529,67 @@ async function arrangePlate(body) {
   }
 }
 
+/**
+ * Turn objects the way the printer's slicer thinks they print best (its Auto orient), one by one. Nothing is
+ * sliced or arranged: the CLI loads the objects where they are, orients each, and exports a 3MF, which is read
+ * back for each one's new matrix. The caller keeps only the turn; where an object stands is its own business.
+ *
+ * Takes { machine, engine?, process?, filament?, bedType?, objects: [{ file, matrix }] } (matrix: raw mesh ->
+ * plate, column-major). Answers { placements: [{ index, matrix }] }, by position in `objects`.
+ */
+async function orientPlate(body) {
+  const objects = Array.isArray(body.objects) ? body.objects : [];
+  if (objects.length === 0) throw Object.assign(new Error("Nothing to orient"), { status: 400 });
+  if (objects.length > 200) throw Object.assign(new Error("Too many objects to orient"), { status: 400 });
+  if (!body.machine) throw Object.assign(new Error("machine is required"), { status: 400 });
+  const engine = engineOf(body);
+  const fit = arrangeProfiles(body.machine, body.process, body.filament, engine);
+  const work = path.join(WORK_DIR, `orient-${crypto.randomUUID()}`);
+  fs.mkdirSync(work, { recursive: true });
+  try {
+    const meshes = new Map();
+    const plateObjects = objects.map((o, i) => {
+      if (!Array.isArray(o.matrix) || o.matrix.length !== 16 || !o.matrix.every(Number.isFinite)) {
+        throw Object.assign(new Error(`Object ${i + 1} has no usable matrix`), { status: 400 });
+      }
+      const input = dataPath(o.file);
+      if (!fs.existsSync(input)) throw Object.assign(new Error(`Model ${i + 1} not found`), { status: 404 });
+      if (!meshes.has(input)) meshes.set(input, readMesh(input));
+      return { mesh: meshes.get(input), name: `o${i}`, transform: o.matrix, filament: 1 };
+    });
+    const input = path.join(work, "orient-input.3mf");
+    fs.writeFileSync(input, writePlate3mf(plateObjects));
+    const args = [
+      "--debug", "2",
+      "--orient", "1",
+      "--arrange", "0",
+      "--load-settings", `${materializePreset(body.machine, {}, engine)};${materializePreset(fit.process, {}, engine)}`,
+      "--load-filaments", materializePreset(fit.filament, {}, engine),
+      ...bedArgs(engine, body.bedType ?? ESTIMATE_DEFAULTS.bedType),
+      "--outputdir", work,
+      "--export-3mf", "oriented.3mf",
+      input,
+    ];
+    const run = await runCli(args, { cwd: work, timeoutMs: 2 * 60_000, engine });
+    const out = path.join(work, "oriented.3mf");
+    if (run.code !== 0 || !fs.existsSync(out)) {
+      throw Object.assign(new Error(`Slicer exited with ${run.code ?? run.signal}`), { status: 422, detail: lastLines(run.output) });
+    }
+    const oriented = new Map(readArranged(fs.readFileSync(out)).map((item) => [item.name, item]));
+    const placements = objects.map((o, i) => {
+      const item = oriented.get(`o${i}`);
+      if (!item) throw Object.assign(new Error("The slicer lost an object while orienting"), { status: 422 });
+      // Straight from the raw mesh to where it came back: the slicer re-centres meshes, so the file's own transform will not do.
+      const { matrix, residual } = fitMatrix(plateObjects[i].mesh.vertices, item.vertices);
+      if (residual > 0.5) throw Object.assign(new Error("Could not tell how the slicer turned an object"), { status: 422 });
+      return { index: i, matrix };
+    });
+    return { placements, orientMs: run.ms };
+  } finally {
+    if (!process.env.KEEP_WORK) fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
 let versionCache;
 
 const server = http.createServer(async (req, res) => {
@@ -595,6 +656,12 @@ const server = http.createServer(async (req, res) => {
       // Not in the slicing queue: it takes a second, and nobody should wait behind a slice for it.
       // Arranges go one at a time among themselves.
       const result = await arrangeQueue(() => arrangePlate(body));
+      return send(res, 200, result);
+    }
+    if (req.method === "POST" && url.pathname === "/orient") {
+      const body = await readBody(req);
+      // Like arranging: quick, kept out of the slicing queue, one at a time with the arranges.
+      const result = await arrangeQueue(() => orientPlate(body));
       return send(res, 200, result);
     }
     if (req.method === "GET" && url.pathname === "/progress") {

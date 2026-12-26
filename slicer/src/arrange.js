@@ -154,3 +154,59 @@ export function moved(matrix, { angle, shift }) {
   m[14] += shift[2];
   return m;
 }
+
+/**
+ * The matrix (column-major, raw mesh → plate) that takes the raw vertices to where they came back, for a
+ * move that may tilt as well as turn and slide (Auto orient). A least-squares fit of an affine map over the
+ * same vertices, worked from their middle so big plate numbers do not swamp it. `residual` is the worst
+ * vertex it missed, in mm: big means the vertices did not correspond.
+ */
+export function fitMatrix(raw, after) {
+  const n = raw.length / 3;
+  if (n < 4 || after.length !== raw.length) throw new Error("The oriented model does not match the one that was sent");
+  const c = [0, 1, 2].map((a) => { let s = 0; for (let i = a; i < raw.length; i += 3) s += raw[i]; return s / n; });
+  // S = Σ p pᵀ and B = Σ p qᵀ, with p = (x−c, 1) and q the vertex after.
+  const S = Array.from({ length: 4 }, () => new Array(4).fill(0));
+  const B = Array.from({ length: 4 }, () => new Array(3).fill(0));
+  for (let i = 0; i < raw.length; i += 3) {
+    const p = [raw[i] - c[0], raw[i + 1] - c[1], raw[i + 2] - c[2], 1];
+    for (let r = 0; r < 4; r++) {
+      for (let k = 0; k < 4; k++) S[r][k] += p[r] * p[k];
+      for (let a = 0; a < 3; a++) B[r][a] += p[r] * after[i + a];
+    }
+  }
+  // Solve S·W = B by Gauss–Jordan with partial pivoting: W's columns are the rows of the map.
+  const A = S.map((row, r) => [...row, ...B[r]]);
+  for (let col = 0; col < 4; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < 4; r++) if (Math.abs(A[r][col]) > Math.abs(A[pivot][col])) pivot = r;
+    if (Math.abs(A[pivot][col]) < 1e-9) throw new Error("The model is too flat to tell how it was turned");
+    [A[col], A[pivot]] = [A[pivot], A[col]];
+    const d = A[col][col];
+    for (let k = 0; k < 7; k++) A[col][k] /= d;
+    for (let r = 0; r < 4; r++) {
+      if (r === col) continue;
+      const f = A[r][col];
+      if (f !== 0) for (let k = 0; k < 7; k++) A[r][k] -= f * A[col][k];
+    }
+  }
+  // Row a of the map: A[0..2][4+a] the linear part (for x−c), A[3][4+a] the shift; fold c back into the shift.
+  const m = new Array(16).fill(0);
+  for (let a = 0; a < 3; a++) {
+    const lin = [A[0][4 + a], A[1][4 + a], A[2][4 + a]];
+    m[a] = lin[0];
+    m[4 + a] = lin[1];
+    m[8 + a] = lin[2];
+    m[12 + a] = A[3][4 + a] - (lin[0] * c[0] + lin[1] * c[1] + lin[2] * c[2]);
+  }
+  m[15] = 1;
+  let residual = 0;
+  for (let i = 0; i < raw.length; i += 3) {
+    const [x, y, z] = [raw[i], raw[i + 1], raw[i + 2]];
+    for (let a = 0; a < 3; a++) {
+      const v = m[a] * x + m[4 + a] * y + m[8 + a] * z + m[12 + a];
+      residual = Math.max(residual, Math.abs(v - after[i + a]));
+    }
+  }
+  return { matrix: m, residual };
+}

@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import {
   RequestError,
   arrangePlate,
+  orientPlate,
   keys,
   request,
   savePlatePicture,
@@ -60,7 +61,7 @@ import { canPaintColour, fromSpool, lookOf, looseFilament, materialOfSpool, near
 import { cloneNumber, isExtra, orderCopies, waitingNumbers } from "./copies";
 import { useHistory } from "./use-history";
 import { bedMenu, keyWords, objectMenu } from "./menus";
-import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, mapPaint, misfits, moveTo, offBed, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
+import { TROUBLE_WORD, addCopies, arranged, cloneCopies, copyId, fromMatrix, mapPaint, misfits, moveTo, offBed, patchPaint, placeAll, refit, removeCopies, rescale, setPaint, settle, startLayout, tidy, troubles, turn, whyNot, type Layout, type Models, type StartPart } from "./layout";
 import { ObjectList, type ObjectRow } from "./objects";
 import { Panel } from "./panel";
 import { Picker, type Offer, type Pick } from "./picker";
@@ -580,6 +581,43 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     }
   };
 
+  /* ----- auto-orient ----- */
+
+  /** One auto-orient at a time. */
+  const orienting = useRef(false);
+  /**
+   * The printer's slicer's Auto orient on these objects (the picked ones, else everything on the bed): each is
+   * turned the way it thinks prints best, and stays where it stands. One undoable change.
+   */
+  const orient = async (ids?: string[]) => {
+    if (orienting.current) return;
+    const key = tab;
+    const slicer = slicerName(printerOf(key).engine);
+    const wanted = new Set(ids ?? (picked.size ? [...picked] : []));
+    const items = checks[key]!.placed.filter((p) => wanted.size === 0 || wanted.has(p.copy.id));
+    if (items.length === 0) return void toast.note("Nothing on the bed to orient.");
+    orienting.current = true;
+    try {
+      const result = await orientPlate({ printerCode: choices[key]!.printerCode, objects: items.map((p) => ({ key: p.copy.id, partId: p.copy.partId, matrix: matrixOf(p.transform) })) });
+      const turns = new Map(result.placements.map((p) => [p.key, p.matrix]));
+      // Only the turn: where each one stands, and its size, stay as they were.
+      change(key, (l) => ({
+        ...l,
+        copies: l.copies.map((c) => {
+          const matrix = turns.get(c.id);
+          const model = models[c.partId];
+          return matrix && model ? { ...c, rotation: fromMatrix(model, matrix).rotation } : c;
+        }),
+      }));
+      toast.note(`${slicer} turned ${items.length === 1 ? "it" : plural(items.length, "object")} the way ${items.length === 1 ? "it prints" : "they print"} best. Undo puts ${items.length === 1 ? "it" : "them"} back.`);
+    } catch (error) {
+      const why = error instanceof Error && error.message ? ` (${error.message.replace(/\.$/, "")})` : "";
+      toast.note(`${slicer} could not orient${why}. Nothing was turned.`);
+    } finally {
+      orienting.current = false;
+    }
+  };
+
   const choose = (next: Choices) => {
     const now = choices[tab]!;
     setChoices((all) => ({ ...all, [tab]: next }));
@@ -768,6 +806,11 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
         arranging.current = true;
         void arrange().finally(() => (arranging.current = false));
       }
+    }
+    // O: Auto orient the picked objects, or everything on the bed.
+    else if (!mod && !e.altKey && !e.shiftKey && key === "o") {
+      if (arrangeOff) toast.note(`Can't auto-orient: ${arrangeOff.toLowerCase()}.`);
+      else void orient();
     }
     else if (e.key === "Escape" && tool) setTool(null);
     else if (e.key === "Escape" && picked.size) setSelected(new Set());
@@ -1168,7 +1211,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   /** Right-click menus: on objects (on the bed or in the list), or on the empty bed (null). */
   const menuFor = (ids: string[] | null): MenuEntry[] =>
     ids
-      ? objectMenu(ids.length, { tools: view === "edit", keys: KEYS, onTool: setTool, onClone: () => askClone(ids), cloneWhy: cloneWhyOf(ids), onRemove: () => remove(ids), toolWhy })
+      ? objectMenu(ids.length, { tools: view === "edit", keys: KEYS, onTool: setTool, onClone: () => askClone(ids), cloneWhy: cloneWhyOf(ids), onRemove: () => remove(ids), toolWhy, onOrient: () => void orient(ids), orientOff: arrangeOff })
       : bedMenu(
           {
             objects: layout.copies.length,
@@ -1177,7 +1220,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
             arrangeOff,
           },
           KEYS,
-          { selectAll: () => setSelected(new Set(layout.copies.map((c) => c.id))), arrange: () => void arrange(), undo: () => undo(tab), redo: () => redo(tab), add: () => setAdding(true) },
+          { selectAll: () => setSelected(new Set(layout.copies.map((c) => c.id))), arrange: () => void arrange(), orient: () => void orient(), undo: () => undo(tab), redo: () => redo(tab), add: () => setAdding(true) },
         );
 
   const kicker = editing ? (
@@ -1357,6 +1400,7 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
               onUndo={() => undo(tab)}
               onRedo={() => redo(tab)}
               arrange={{ off: arrangeOff, slicer: slicerName(printer.engine), turn: turnToFit, onTurn: rememberTurn, spacing, onSpacing: rememberSpacing, run: arrange }}
+              orient={{ off: arrangeOff, slicer: slicerName(printer.engine), run: () => void orient() }}
               status={barStatus}
               toolOff={toolWhy}
             />

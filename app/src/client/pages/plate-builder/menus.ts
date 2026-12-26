@@ -32,6 +32,9 @@ export function objectMenu(
     onRemove: () => void;
     /** Why a tool is off (Paint colour on a one-nozzle printer), if it is. */
     toolWhy?: (tool: Tool) => string | null;
+    /** The slicer's Auto orient on these objects. */
+    onOrient?: () => void;
+    orientOff?: string | null;
   },
 ): MenuEntry[] {
   if (count < 1) return [];
@@ -40,19 +43,21 @@ export function objectMenu(
   return [
     ...(one ? TOOLS.map((t): MenuEntry => ({ label: t.label, icon: t.icon, keys: t.shortcut, onSelect: () => o.onTool(t.tool), disabled: o.toolWhy?.(t.tool) ?? false })) : []),
     ...(one ? [{ kind: "separator" } as const] : []),
+    ...(o.tools && o.onOrient ? [{ label: `Auto orient${many}`, icon: "sparkle", keys: "O", onSelect: o.onOrient, disabled: o.orientOff ?? false } satisfies MenuEntry] : []),
     ...(o.tools ? [{ label: `${CLONE.label}${many}`, icon: CLONE.icon, keys: CLONE.shortcut, onSelect: o.onClone, disabled: o.cloneWhy ?? false } satisfies MenuEntry] : []),
     { label: `${REMOVE.label}${many}`, icon: REMOVE.icon, danger: true, keys: o.keys.remove, onSelect: o.onRemove },
   ];
 }
 
 export type BedState = { objects: number; canUndo: boolean; canRedo: boolean; /** Why Auto-arrange is off, if it is. */ arrangeOff: string | null };
-export type BedActions = { selectAll: () => void; arrange: () => void; undo: () => void; redo: () => void; add: () => void };
+export type BedActions = { selectAll: () => void; arrange: () => void; orient: () => void; undo: () => void; redo: () => void; add: () => void };
 
 /** The empty bed: pick everything, tidy up, step back or forward, bring more parts. */
 export function bedMenu(state: BedState, keys: Keys, act: BedActions): MenuEntry[] {
   return [
     { label: "Select all", icon: "check", keys: keys.all, onSelect: act.selectAll, disabled: state.objects === 0 && "Nothing on the plate yet" },
     { label: "Auto-arrange", icon: "grip", keys: "A", onSelect: act.arrange, disabled: state.arrangeOff },
+    { label: "Auto orient everything", icon: "sparkle", keys: "O", onSelect: act.orient, disabled: state.arrangeOff },
     { kind: "separator" },
     { label: "Undo", icon: "undo", keys: keys.undo, onSelect: act.undo, disabled: !state.canUndo },
     { label: "Redo", icon: "redo", keys: keys.redo, onSelect: act.redo, disabled: !state.canRedo },
