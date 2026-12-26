@@ -2,7 +2,7 @@ import { useMe } from "./api";
 
 type Place = { to: string; label: string };
 
-const SLICER: Place = { to: "/slicer", label: "Slicer" };
+const SLICER: Place = { to: "/", label: "Slicer" };
 
 /**
  * Where the plate screens lead back to. Admins: the Plates list and All prints. Makers reach neither,

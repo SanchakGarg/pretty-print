@@ -16,6 +16,7 @@ export function PartStrip({
   onSelect,
   onRemove,
   onBrowse,
+  onPast,
 }: {
   drafts: Draft[];
   selected: string;
@@ -24,6 +25,8 @@ export function PartStrip({
   onSelect: (key: string) => void;
   onRemove: (key: string) => void;
   onBrowse: () => void;
+  /** Use files sent before (the Slicer). */
+  onPast?: () => void;
 }) {
   return (
     <div
@@ -102,6 +105,7 @@ export function PartStrip({
         size={SIZE + 6}
         onBrowse={onBrowse}
       />
+      {onPast && <AddTile over={false} disabled={disabled} size={SIZE + 6} onBrowse={onPast} past />}
     </div>
   );
 }

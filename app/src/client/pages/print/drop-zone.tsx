@@ -77,16 +77,23 @@ export function FileInput({ ref, onFiles }: { ref: Ref<HTMLInputElement>; onFile
  * anywhere on the page (see useWindowDrop); while they hover, the words say
  * so and the buddy comes over.
  */
-export function DropZone({ over, disabled, error, onBrowse }: { over: boolean; disabled?: boolean; error: string | null; onBrowse: () => void }) {
+export function DropZone({ over, disabled, error, onBrowse, onPast }: { over: boolean; disabled?: boolean; error: string | null; onBrowse: () => void; onPast?: () => void }) {
   return (
     <div className="flex flex-col items-center gap-1.5 px-2 pb-6 pt-8 text-center sm:pb-8 sm:pt-12">
       <span className="font-hand block text-[1.6rem] font-bold leading-tight text-text sm:text-[1.85rem]">{over ? "Let go to add them" : "Drop your files here"}</span>
       <span id="drop-what" className="block text-[0.95rem] text-quiet">
         STL, 3MF or STEP, anywhere on this page. Several at once is fine.
       </span>
-      <Button kind="main" icon="upload" onClick={onBrowse} disabled={disabled} aria-describedby={error ? "drop-error" : "drop-what"} className={`mt-4 ${over ? "invisible" : ""}`}>
-        Choose files
-      </Button>
+      <div className={`mt-4 flex flex-wrap justify-center gap-2 ${over ? "invisible" : ""}`}>
+        <Button kind="main" icon="upload" onClick={onBrowse} disabled={disabled} aria-describedby={error ? "drop-error" : "drop-what"}>
+          Choose files
+        </Button>
+        {onPast && (
+          <Button icon="clock" onClick={onPast} disabled={disabled}>
+            Use an earlier file
+          </Button>
+        )}
+      </div>
       {error && (
         <div className="mt-2">
           <DropError error={error} />
@@ -97,19 +104,20 @@ export function DropZone({ over, disabled, error, onBrowse }: { over: boolean; d
 }
 
 /** The last tile in the strip: more files, same as dropping them. */
-export function AddTile({ over, disabled, size, onBrowse }: { over: boolean; disabled?: boolean; size: number; onBrowse: () => void }) {
+export function AddTile({ over, disabled, size, onBrowse, past }: { over: boolean; disabled?: boolean; size: number; onBrowse: () => void; past?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onBrowse}
+      aria-label={past ? "Use an earlier file" : undefined}
       style={{ width: size, height: size }}
       className={`flex flex-none flex-col items-center justify-center gap-0.5 rounded-[12px_8px_14px_9px/9px_13px_8px_12px] border-2 border-dashed text-[0.74rem] font-semibold leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
         over ? "border-text bg-done-wash text-text" : "border-[color-mix(in_srgb,var(--color-faint)_70%,var(--color-rule))] bg-link-wash/50 text-quiet hover:border-link hover:bg-link-wash hover:text-text"
       }`}
     >
-      <PlusDoodle size={20} />
-      Add more
+      {past ? <PixelIcon name="clock" size={18} /> : <PlusDoodle size={20} />}
+      {past ? "Earlier" : "Add more"}
     </button>
   );
 }

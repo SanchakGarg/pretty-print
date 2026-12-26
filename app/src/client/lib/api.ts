@@ -456,6 +456,9 @@ export function uploadFile(file: File, onProgress: (fraction: number) => void, s
 export const weigh = (uploadId: string, material: string, signal?: AbortSignal) =>
   request<Weighed>(`/uploads/${uploadId}/weigh`, { method: "POST", json: { material }, signal });
 
+/** One of your parts (anyone's, for an admin) copied as a fresh upload, for a new print. */
+export const reusePart = (partId: string, signal?: AbortSignal) => request<Upload>(`/parts/${partId}/reuse`, { method: "POST", signal });
+
 /** The uploaded file itself, before it is part of a job. */
 export const uploadUrl = (uploadId: string) => `/api/uploads/${uploadId}`;
 

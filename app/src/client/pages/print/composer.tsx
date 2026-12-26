@@ -8,7 +8,7 @@ import { TextArea, TextField } from "@client/ui/fields";
 import { PixelIcon } from "@client/ui/pixel/icons";
 import { Card } from "@client/ui/surface";
 import { useToast } from "@client/ui/toast";
-import type { JobView } from "@shared/api";
+import type { JobView, PartView } from "@shared/api";
 import { choosableColour, choosableFilament } from "@shared/filaments";
 import { formatGrams, placeInLine } from "@shared/format";
 
@@ -17,9 +17,10 @@ import { DropError, DropOverlay, DropZone, FileInput, useWindowDrop } from "./dr
 import { PartRow } from "./part-row";
 import { PartStrip } from "./part-strip";
 import { PartWork } from "./part-work";
+import { PastParts } from "./past-parts";
 import { PartStage } from "./stage";
 import { keepPicture } from "./use-picture";
-import { forget, makingMesh, useParts, type Draft } from "./use-parts";
+import { MAX_PARTS, forget, makingMesh, useParts, type Draft } from "./use-parts";
 import { nameFrom, plural } from "./words";
 import "./print.css";
 
@@ -46,14 +47,20 @@ function whyNot(drafts: Draft[], title: string): { text: string; key?: string } 
  * a place to drop them. Once there are files, the selected one shows in 3D,
  * with every part's settings under it, then the name, a note and Send.
  *
- * On the Slicer (`slicer`), the same files go straight in the queue as the
- * maker's own print, with no review, and onSent opens them in the plate builder.
+ * On the Slicer (`slicer`, makers and admins) there are two ways out: Build
+ * plate makes the print already approved and onSent opens it in the plate
+ * builder (`plated`); Add to queue sends it for review like anyone's, so it
+ * cannot go on a plate until an admin approves it. Files sent before can be
+ * used again there too.
  */
-export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) => void; slicer?: boolean }) {
+export function Composer({ onSent, slicer = false }: { onSent: (job: JobView, plated: boolean) => void; slicer?: boolean }) {
   const toast = useToast();
   const client = useQueryClient();
   const create = useCreateJob();
-  const { drafts, add, change, remove, retry, clear } = useParts();
+  const { drafts, add, addPast, change, remove, retry, clear } = useParts();
+  const [pastOpen, setPastOpen] = useState(false);
+  // Which way out was pressed, for its busy label.
+  const [way, setWay] = useState<"plate" | "queue">("plate");
   const picker = useRef<HTMLInputElement>(null);
 
   const [picked, setPicked] = useState<string | null>(null);
@@ -76,6 +83,13 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
     // Show the first of the new files.
     if (added[0]) setPicked(added[0]);
   };
+  const takePast = (parts: PartView[]) => {
+    if (sending) return;
+    const { problem, added } = addPast(parts);
+    setDropError(problem);
+    if (added[0]) setPicked(added[0]);
+  };
+  const past = slicer ? () => setPastOpen(true) : undefined;
   const over = useWindowDrop(take);
   const browse = () => picker.current?.click();
 
@@ -96,14 +110,15 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
   const weighed = drafts.every((d) => d.weight?.material === d.material && d.weight.grams != null);
   const grams = drafts.reduce((g, d) => g + (d.weight?.material === d.material ? (d.weight?.grams ?? 0) : 0) * d.quantity, 0);
 
-  async function send() {
+  async function send(plate = slicer) {
     if (reason || sending) return;
+    setWay(plate ? "plate" : "queue");
     const sent = drafts;
     try {
       const job = await create.mutateAsync({
         title: title.trim(),
         note: note.trim(),
-        ...(slicer ? { direct: true } : {}),
+        ...(plate ? { direct: true } : {}),
         parts: sent.map((d) => ({
           upload: d.upload!,
           quantity: d.quantity,
@@ -114,15 +129,15 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
         })),
       });
       cheerBuddy();
-      // New prints wait for an admin to check them before they join the queue; Slicer ones go on a plate now.
-      if (!slicer) toast.say(job.place ? `${job.code} is in the queue. It's ${placeInLine(job.place).toLowerCase()}.` : `${job.code} is sent. An admin will check it, then it joins the queue.`);
+      // New prints wait for an admin to check them before they join the queue; Build plate ones go on a plate now.
+      if (!plate) toast.say(job.place ? `${job.code} is in the queue. It's ${placeInLine(job.place).toLowerCase()}.` : `${job.code} is sent. An admin will check it, then it joins the queue.`);
       clear();
       setPicked(null);
       setTyped(null);
       setNote("");
       setTitleError(null);
       setDropError(null);
-      onSent(job);
+      onSent(job, plate);
       // Draw each part in its colour from the file still on this computer, then let go of it.
       void Promise.all(
         job.parts.map((part, i) => {
@@ -154,13 +169,14 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
     <Card as="section" aria-labelledby="new-print" data-buddy="drop" className="relative isolate p-5 sm:p-6">
       {over && !shown && <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] bg-done-wash" />}
       <FileInput ref={picker} onFiles={take} />
+      {slicer && <PastParts open={pastOpen} onClose={() => setPastOpen(false)} room={MAX_PARTS - drafts.length} onAdd={takePast} />}
       {drafts.map((d) => (
         <PartWork key={d.key} draft={d} onChange={(next) => change(d.key, next)} />
       ))}
 
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 id="new-print" className="font-hand text-[1.45rem] font-bold leading-tight">
-          {slicer ? "New plate" : "New print"}
+          New print
         </h2>
         {drafts.length > 0 && (
           <span className="tnum text-[0.86rem] text-quiet">
@@ -171,11 +187,11 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
 
       {!shown ? (
         <>
-          <DropZone over={over} disabled={sending} error={dropError} onBrowse={browse} />
+          <DropZone over={over} disabled={sending} error={dropError} onBrowse={browse} onPast={past} />
           <ol aria-label="What happens next" className="m-0 mt-5 flex list-none flex-wrap items-center justify-center gap-x-5 gap-y-2 p-0 text-[0.9rem] text-quiet">
             <Step n={1}>Add your files</Step>
             <Step n={2}>See each in 3D and pick its colour</Step>
-            <Step n={3}>{slicer ? "Lay out the plate, slice and print" : "Send it to the queue"}</Step>
+            <Step n={3}>{slicer ? "Build a plate now, or add it to the queue" : "Send it to the queue"}</Step>
           </ol>
         </>
       ) : (
@@ -190,7 +206,7 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
           <fieldset disabled={sending} className="m-0 flex min-w-0 flex-col gap-5 border-0 p-0">
             <div className="pp-rise flex flex-col gap-3">
               <PartStage draft={shown} index={shownAt} count={drafts.length} busy={drafts.some((d) => !d.upload && !d.failed)} short={slicer} />
-              <PartStrip drafts={drafts} selected={shown.key} over={over} disabled={sending} onSelect={setPicked} onRemove={drop} onBrowse={browse} />
+              <PartStrip drafts={drafts} selected={shown.key} over={over} disabled={sending} onSelect={setPicked} onRemove={drop} onBrowse={browse} onPast={past} />
               {dropError && <DropError error={dropError} />}
             </div>
 
@@ -244,9 +260,25 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
                 </span>
               )}
             </div>
-            <Button type="submit" kind="main" size="l" icon={slicer ? "plate" : "send"} wide disabled={Boolean(reason)} busy={sending && (slicer ? "Opening" : "Sending")} aria-describedby="send-why">
-              {slicer ? "Build plate" : "Send to queue"}
-            </Button>
+            {slicer ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Button type="submit" kind="main" size="l" icon="plate" wide disabled={Boolean(reason) || (sending && way !== "plate")} busy={sending && way === "plate" && "Opening"} aria-describedby="send-why">
+                  Build plate
+                </Button>
+                <Button size="l" icon="send" wide disabled={Boolean(reason) || (sending && way !== "queue")} busy={sending && way === "queue" && "Sending"} aria-describedby="send-why queue-what" onClick={() => void send(false)}>
+                  Add to queue
+                </Button>
+              </div>
+            ) : (
+              <Button type="submit" kind="main" size="l" icon="send" wide disabled={Boolean(reason)} busy={sending && "Sending"} aria-describedby="send-why">
+                Send to queue
+              </Button>
+            )}
+            {slicer && (
+              <p id="queue-what" className="m-0 text-center text-[0.82rem] text-quiet">
+                Build plate lays it out and prints it now. Add to queue sends it to an admin to check first.
+              </p>
+            )}
             <p id="send-why" aria-live="polite" className={`flex min-h-5 flex-wrap items-center justify-center gap-1.5 text-center text-[0.86rem] ${reason ? "text-quiet" : "text-done-deep"}`}>
               {reason ? (
                 <>
@@ -261,7 +293,7 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
               ) : sending ? null : (
                 <>
                   <PixelIcon name="check" size={12} className="flex-none" />
-                  {slicer ? "Ready to lay out." : "Ready to send."}
+                  {slicer ? "Ready." : "Ready to send."}
                 </>
               )}
             </p>

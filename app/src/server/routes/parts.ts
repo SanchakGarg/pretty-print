@@ -1,3 +1,6 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+
 import { eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 
@@ -8,7 +11,8 @@ import { HttpError, notFound, sendFile, signedIn, uuidParam, viewer } from "@ser
 import { piecesOf } from "@server/part-pieces";
 import { SlicerError, canonicalMesh } from "@server/slicer";
 import { joinPart, splitPart } from "@server/split";
-import { dataPath, removeStored, savePicture } from "@server/storage";
+import { MODELS_DIR, MODELS_PREFIX, dataPath, removeStored, savePicture } from "@server/storage";
+import type { Upload } from "@shared/api";
 
 /** A part, if this person may see it: one of their own jobs', or any for an admin. Retired parts too: their files stay for undo and history. */
 async function partFor(c: Context): Promise<JobPart> {
@@ -25,6 +29,23 @@ async function partFor(c: Context): Promise<JobPart> {
 
 export const partRoutes = new Hono()
   .use(signedIn)
+
+  /**
+   * Use a part again in a new print: its file (and the STEP it came from) is copied as a fresh upload,
+   * so the new print never shares a file with the old one. Only your own parts; an admin, anyone's.
+   */
+  .post("/:id/reuse", async (c) => {
+    const part = await partFor(c);
+    if (part.retiredAt) throw new HttpError(409, `${part.modelName} was split into pieces. Use the pieces instead.`);
+    if (!fs.existsSync(dataPath(part.modelPath))) throw new HttpError(409, `The file for ${part.modelName} is gone.`);
+    fs.mkdirSync(MODELS_DIR, { recursive: true });
+    const id = crypto.randomUUID();
+    const path = `${MODELS_PREFIX}${id}.${part.modelFormat}`;
+    const source = part.sourcePath && fs.existsSync(dataPath(part.sourcePath)) ? `${MODELS_PREFIX}${id}.step` : null;
+    fs.copyFileSync(dataPath(part.modelPath), dataPath(path));
+    if (source) fs.copyFileSync(dataPath(part.sourcePath!), dataPath(source));
+    return c.json({ id, path, name: part.modelName, bytes: fs.statSync(dataPath(path)).size, format: part.modelFormat, source } satisfies Upload, 201);
+  })
 
   /** The model as uploaded. */
   .get("/:id/model", async (c) => {

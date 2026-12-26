@@ -37,10 +37,9 @@ type NavItem = { to: string; label: string; icon: IconName; count?: number | nul
 export function navFor(role: ShellUser["role"], counts: { queue?: number | null; review?: number | null } = {}): { everyone: NavItem[]; admin: NavItem[] } {
   return {
     everyone: [
-      { to: "/", label: "Print", icon: "nozzle", end: true },
+      // Makers and admins get the Slicer in place of Print: it sends to the queue too.
+      canSlice(role) ? { to: "/", label: "Slicer", icon: "layers", end: true } : { to: "/", label: "Print", icon: "nozzle", end: true },
       { to: "/queue", label: "Queue", icon: "queue", count: counts.queue },
-      // Makers and admins put their own files on plates, slice and print them.
-      ...(canSlice(role) ? [{ to: "/slicer", label: "Slicer", icon: "layers" as const }] : []),
     ],
     admin:
       role === "admin"

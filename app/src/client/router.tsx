@@ -106,6 +106,13 @@ function SlicerOnly({ children }: { children?: ReactNode }) {
   return canSlice(me.role) ? (children ?? <Outlet />) : <Lost />;
 }
 
+/** The front page: the Slicer for makers and admins, Print for everyone else. */
+function Home() {
+  const { data: me } = useMe();
+  if (!me) return null;
+  return canSlice(me.role) ? <Slicer /> : <Print />;
+}
+
 /** Admin pages answer "not here" to members, like the API does. */
 function AdminOnly({ children }: { children?: ReactNode }) {
   const { data: me } = useMe();
@@ -122,7 +129,7 @@ function Lost() {
           title="There is nothing here"
           action={
             <ButtonLink to="/" kind="main" icon="nozzle">
-              Go to Print
+              Go home
             </ButtonLink>
           }
         >
@@ -168,14 +175,15 @@ export const router = createBrowserRouter([
       {
         element: <SignedIn />,
         children: [
-          { path: "/", element: <Print /> },
+          // Makers and admins start on the Slicer; members on Print.
+          { path: "/", element: <Home /> },
           { path: "/queue", element: <Queue /> },
           { path: "/kit", element: <Kit /> },
           {
             // A maker reaches only their own plates here; the server says 404 to the rest.
             element: <SlicerOnly />,
             children: [
-              { path: "/slicer", element: <Slicer /> },
+              { path: "/slicer", element: <Navigate to="/" replace /> },
               { path: "/plates/new", element: <PlateBuilder /> },
               { path: "/plates/sliced", element: <Sliced /> },
               { path: "/plates/:code", element: <PlatePage /> },

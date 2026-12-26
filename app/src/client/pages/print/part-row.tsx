@@ -154,7 +154,7 @@ function Facts({ draft }: { draft: Draft }) {
   const weighing = material && weight?.material !== material;
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-      <span className="whitespace-nowrap font-mono text-[0.8rem]">{formatBytes(draft.file.size)}</span>
+      <span className="whitespace-nowrap font-mono text-[0.8rem]">{formatBytes(draft.upload?.bytes ?? draft.file.size)}</span>
       {draft.broken ? (
         <Unreadable />
       ) : (

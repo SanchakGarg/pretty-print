@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { uploadFile, uploadUrl } from "@client/lib/api";
-import type { Size3, Upload } from "@shared/api";
+import { reusePart, uploadFile, uploadUrl } from "@client/lib/api";
+import type { PartView, Size3, Upload } from "@shared/api";
 import { FILAMENTS, choosableColour, choosableFilament } from "@shared/filaments";
 import type { ModelFormat } from "@shared/geometry/types";
 
@@ -22,6 +22,8 @@ export type Draft = {
   url: string;
   /** A STEP file: the server makes a mesh (a 3MF) of it once it is up, which takes a while. */
   step: boolean;
+  /** One of your earlier parts, used again: its id. The server copies its file instead of an upload. `file` is only its name. */
+  from: string | null;
   /** How much has gone up, 0 to 1. */
   fraction: number;
   upload: Upload | null;
@@ -73,16 +75,17 @@ export function useParts() {
   const patch = useCallback((key: string, change: Partial<Draft>) => setDrafts((list) => list.map((d) => (d.key === key ? { ...d, ...change } : d))), []);
 
   const send = useCallback(
-    (key: string, file: File) => {
+    (key: string, file: File, from: string | null = null) => {
       controls.current.get(key)?.abort();
       const control = new AbortController();
       controls.current.set(key, control);
-      uploadFile(file, (fraction) => !control.signal.aborted && patch(key, { fraction }), control.signal).then(
+      const going = from ? reusePart(from, control.signal) : uploadFile(file, (fraction) => !control.signal.aborted && patch(key, { fraction }), control.signal);
+      going.then(
         (upload) => {
           if (control.signal.aborted) return;
           controls.current.delete(key);
-          // A STEP file is drawn from the mesh the server made of it.
-          patch(key, { upload, fraction: 1, ...(upload.source ? { url: uploadUrl(upload.id), format: upload.format } : {}) });
+          // A STEP file is drawn from the mesh the server made of it; an earlier part, from the server's copy.
+          patch(key, { upload, fraction: 1, ...(upload.source || from ? { url: uploadUrl(upload.id), format: upload.format } : {}) });
         },
         (error: Error) => {
           if (control.signal.aborted) return;
@@ -115,6 +118,7 @@ export function useParts() {
             format: kind === "step" ? "3mf" : kind,
             url: kind === "step" ? "" : URL.createObjectURL(file),
             step: kind === "step",
+            from: null,
             fraction: 0,
             upload: null,
             failed: null,
@@ -134,6 +138,42 @@ export function useParts() {
         for (const d of fresh) send(d.key, d.file);
       }
       return { problem: problems.length ? problems.join(" ") : null, added: fresh.map((d) => d.key) };
+    },
+    [drafts.length, send],
+  );
+
+  /** Earlier parts, used again: each keeps its material and colour when the printers still have them. Says why it left any out, and which it took. */
+  const addPast = useCallback(
+    (parts: PartView[]): { problem: string | null; added: string[] } => {
+      const room = MAX_PARTS - drafts.length;
+      const fresh: Draft[] = parts.slice(0, Math.max(0, room)).map((part) => {
+        made += 1;
+        const same = choosableColour(part.material, part.colourName);
+        return {
+          key: `d${made}`,
+          file: new File([], part.modelName),
+          format: part.modelFormat,
+          // Drawn from the server's copy once it is made.
+          url: "",
+          step: false,
+          from: part.id,
+          fraction: 0,
+          upload: null,
+          failed: null,
+          quantity: 1,
+          ...(same ? { material: part.material, colourName: same.name } : startingChoice()),
+          weight: null,
+          size: part.size,
+          picture: null,
+          broken: null,
+          problem: null,
+        };
+      });
+      if (fresh.length) {
+        setDrafts((list) => [...list, ...fresh]);
+        for (const d of fresh) send(d.key, d.file, d.from);
+      }
+      return { problem: fresh.length < parts.length ? `One print takes ${MAX_PARTS} files at most.` : null, added: fresh.map((d) => d.key) };
     },
     [drafts.length, send],
   );
@@ -169,7 +209,7 @@ export function useParts() {
       const d = drafts.find((x) => x.key === key);
       if (!d) return;
       patch(key, { failed: null, fraction: 0 });
-      send(key, d.file);
+      send(key, d.file, d.from);
     },
     [drafts, patch, send],
   );
@@ -192,5 +232,5 @@ export function useParts() {
     };
   }, []);
 
-  return { drafts, add, change, remove, retry, clear, setDrafts };
+  return { drafts, add, addPast, change, remove, retry, clear, setDrafts };
 }

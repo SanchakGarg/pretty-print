@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { usePlates, usePrinters } from "@client/lib/api";
@@ -13,25 +13,41 @@ import type { JobView } from "@shared/api";
 import { ACTIVE, inShow, plateMatches } from "../plates/filter";
 import { PlateCard, PlateCardSkeleton } from "../plates/plate-card";
 import { Composer } from "../print/composer";
+import { MyPrints } from "../print/my-prints";
 
 type Show = "active" | "done" | "all";
 
 const inTab = (show: Show, status: Parameters<typeof inShow>[1]) => (show === "done" ? status === "printed" || status === "failed" : inShow(show, status));
 
 /**
- * The Slicer, for makers and admins: drop your own files, then lay them out on
- * plates, slice and print, with no review. The files become one of your
- * prints, already in the queue. Your plates are listed under it, as cards.
+ * The Slicer: the home page for makers and admins, in place of Print. Drop
+ * files (or use ones sent before), then either Build plate, which makes the
+ * print already approved and opens it in the plate builder, or Add to queue,
+ * which sends it for review like anyone's. Your prints sit beside it, your
+ * plates under it, as cards.
  */
 export default function SlicerPage() {
   const go = useNavigate();
-  // Every part's copies go on the builder at once, one tab per filament.
-  const open = (job: JobView) => void go(`/plates/new?parts=${job.parts.map((p) => p.code).join(",")}`);
+  // The print just added to the queue, marked in My prints for a little while.
+  const [fresh, setFresh] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => setFresh(null), 12_000);
+    return () => clearTimeout(t);
+  }, [fresh]);
+  const sent = (job: JobView, plated: boolean) => {
+    // Every part's copies go on the builder at once, one tab per filament.
+    if (plated) void go(`/plates/new?parts=${job.parts.map((p) => p.code).join(",")}`);
+    else setFresh(job.code);
+  };
 
   return (
-    <Page title="Slicer" lead="Lay out your own files on a plate, slice them and send them to a printer." scene="plates">
+    <Page title="Slicer" lead="Build a plate from your files and print it, or add them to the queue for an admin to check." scene="plates">
       <div className="flex flex-col gap-10">
-        <Composer slicer onSent={open} />
+        <div className="grid items-start gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <Composer slicer onSent={sent} />
+          <MyPrints fresh={fresh} />
+        </div>
         <MyPlates />
       </div>
     </Page>
