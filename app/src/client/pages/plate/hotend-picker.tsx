@@ -11,8 +11,8 @@ import type { HotendOption } from "./send-rows";
  * The H2C send dialog's filaments, as Bambu Studio lays them out: each
  * filament a small box (its slot number and its colour as a spool), and under
  * it a dropdown that opens on the printer's hotends drawn as nozzles: the
- * ones on the carriages first, each on its own (the left nozzle is not in the
- * rack), then the rack's six slots in a 3 × 2 grid. Each shows its size and
+ * ones on the carriages first, each on its own (the left nozzle is fixed; the
+ * rack's swap onto the right), then the rack's six slots in a 3 × 2 grid. Each shows its size and
  * kind; one this filament cannot use is greyed, with the reason.
  */
 

@@ -231,7 +231,7 @@ export function filamentLines(printer: Pick<PrinterView, "look" | "link">, live:
 export type HotendOption = {
   /** The printer's own id for it. */
   id: number;
-  /** The side it prints on: 0 right, 1 left (the rack's go on the left). */
+  /** The side it prints on: 0 right, 1 left (the rack's swap onto the right: the left hotend is fixed). */
   side: number;
   /** "Right · 0.4 mm HS", "Rack 2 · 0.6 mm HH01". */
   label: string;
@@ -246,6 +246,9 @@ export type HotendOption = {
 };
 
 const SIDE = ["Right", "Left"] as const;
+
+/** The H2C's rack swaps hotends onto the right nozzle (id 0); the left one is fixed. */
+const RACK_SIDE = 0;
 
 /** Every hotend an H2C reports, right and left first, then the rack's. Without a report of them, its two nozzles. */
 export function hotendsOf(live: PrinterState | null | undefined): HotendReading[] {
@@ -265,7 +268,7 @@ const hotendWords = (h: Pick<HotendReading, "diameter" | "type">) => [h.diameter
 export function hotendOptions(live: PrinterState | null | undefined, needs: PlateNeeds, feeds: number | null, choices: readonly Pick<NozzleChoice, "index" | "label">[]): HotendOption[] {
   let rack = 0;
   return hotendsOf(live).map((h) => {
-    const side = h.mounted ?? 1;
+    const side = h.mounted ?? RACK_SIDE;
     const name = h.mounted == null ? `Rack ${(rack += 1)}` : SIDE[h.mounted];
     const label = `${name} · ${hotendWords(h)}`;
     const blocked =

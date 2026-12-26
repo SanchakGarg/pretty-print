@@ -206,23 +206,26 @@ describe("the H2C's hotends", () => {
     expect(hotendOptions(state, { size: "0.4" }, null, choices).map((o) => [o.label, o.side, o.blocked])).toEqual([
       ["Right · 0.4 mm HS", 0, null],
       ["Left · 0.4 mm HS", 1, null],
-      ["Rack 1 · 0.6 mm HH01", 1, "0.6 mm nozzle; this plate is for 0.4 mm."],
-      ["Rack 2 · 0.4 mm HS", 1, null],
+      ["Rack 1 · 0.6 mm HH01", 0, "0.6 mm nozzle; this plate is for 0.4 mm."],
+      ["Rack 2 · 0.4 mm HS", 0, null],
     ]);
   });
 
   it("greys the other side from the spool, and nozzles out of reach", () => {
     const right = hotendOptions(state, { size: "0.4" }, 0, choices);
-    expect(right.filter((o) => !o.blocked).map((o) => o.id)).toEqual([0]);
+    expect(right.filter((o) => !o.blocked).map((o) => o.id)).toEqual([0, 17]);
     expect(right[1]!.blocked).toBe("Its spool feeds the right nozzle.");
+    const left = hotendOptions(state, { size: "0.4" }, 1, choices);
+    expect(left.filter((o) => !o.blocked).map((o) => o.id)).toEqual([1]);
+    expect(left[3]!.blocked).toBe("Its spool feeds the left nozzle.");
     const leftOnly = hotendOptions(state, { size: "0.4", reach: [1] }, null, choices);
     expect(leftOnly[0]!.blocked).toMatch(/only the left nozzle reaches/);
   });
 
   it("starts on the hotend picked before, else the one on its spool's side", () => {
-    const options = hotendOptions(state, { size: "0.4" }, 1, choices);
-    expect(startHotend(options, { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 4, extruder: 1 }, feeds: 1 })).toBe(1);
-    expect(startHotend(options, { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 4, extruder: 1, hotend: 17 }, feeds: 1 })).toBe(17);
+    const options = hotendOptions(state, { size: "0.4" }, 0, choices);
+    expect(startHotend(options, { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 4, extruder: 0 }, feeds: 0 })).toBe(0);
+    expect(startHotend(options, { filament: { material: "PLA", colourName: "R", colourHex: "#000000", profile: "p", tray: 4, extruder: 0, hotend: 17 }, feeds: 0 })).toBe(17);
   });
 
   it("knows the two nozzles without a hotend report, and says when a filament changes side", () => {
