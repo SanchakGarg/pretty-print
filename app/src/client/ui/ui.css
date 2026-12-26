@@ -380,6 +380,16 @@
   }
 }
 
+/* A status lamp blinking: bright, then nearly gone. */
+@keyframes pp-lamp {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.25;
+  }
+}
+
 /* A small doodle wiggling, like it was drawn on a flip book. */
 @keyframes pp-wiggle {
   0%,

@@ -10,7 +10,6 @@ import { useToast } from "@client/ui/toast";
 import type { PrinterView } from "@shared/api";
 
 import { PrinterCard } from "./printer-card";
-import { SyncButton } from "./sync-button";
 import { onPrinter, onlineOf, summaryOf } from "./words";
 
 /** The printers, what each is doing right now, and how Pretty Print reaches them. */
@@ -36,7 +35,6 @@ export default function Printers() {
               {arranging ? "Done" : "Arrange"}
             </Button>
           )}
-          {list && !arranging && <SyncButton printers={list} label="Sync all" size="m" />}
           <ButtonLink to="/printers/settings" icon="gear">
             Settings
           </ButtonLink>
