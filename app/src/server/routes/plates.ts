@@ -36,6 +36,7 @@ import {
   type Tx,
 } from "@server/plates";
 import { printAgain } from "@server/print-again";
+import { cameraFeed } from "@server/routes/printers";
 import { IDLE, sendPlate, sendWarning } from "@server/send-plate";
 import { dataPath, removeStored, savePicture } from "@server/storage";
 import type { AfterSave, ColourPaint, ControlInput, NewPlateInput, NewPlatesInput, PlateFilament, PlateRename, PlateStatusInput, PrintAgainResult, SendInput, SendResult, SliceInput } from "@shared/api";
@@ -145,6 +146,18 @@ async function reopenJobs(tx: Tx, plateId: string) {
       .update(jobs)
       .set({ state: "active", stateChangedAt: new Date() })
       .where(inArray(jobs.id, done.map((j) => j.id)));
+}
+
+/**
+ * Why a plate's page may not show its printer's camera, or null when it may: only while the plate,
+ * sent from here, is printing (paused included) and the printer is not known to be running something
+ * else. This is how a maker sees the camera of their own print without the printer pages.
+ */
+export function plateCameraRefusal(plate: Pick<PlateRow, "status" | "taskName">, subtask: string | null | undefined): string | null {
+  if (plate.status !== "printing") return "This plate is not printing, so there is nothing to watch.";
+  if (!plate.taskName) return "It was marked as printing by hand, so the printer may be printing something else.";
+  if (subtask && subtask !== plate.taskName) return "The printer is printing something else now.";
+  return null;
 }
 
 /** A plate this person may work on: any for an admin, only their own for a maker. */
@@ -544,6 +557,14 @@ export const plateRoutes = new Hono()
       announce("plates", "jobs", "queue");
     }
     return c.json(await detail(plate.id));
+  })
+
+  /** The printer's camera, live, while this plate is printing on it. Same stream (and ?check) as the printer page's. */
+  .get("/:code/camera", async (c) => {
+    const plate = await need(c);
+    const refusal = plateCameraRefusal(plate, getLink(plate.printerId)?.state.subtask);
+    if (refusal) throw new HttpError(409, refusal);
+    return cameraFeed(c, plate.printer);
   })
 
   /** The sliced plate, to download. */

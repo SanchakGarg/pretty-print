@@ -14,6 +14,7 @@ import { useToast } from "@client/ui/toast";
 import type { PlateDetail, PlateProgressView, PrinterView, SendInput } from "@shared/api";
 import { relativeTime } from "@shared/format";
 
+import { LiveCamera } from "../printers/camera";
 import { Temperatures } from "../printers/temps";
 import { SlicingCard } from "../sliced/slicing-card";
 import { useOffer } from "./actions";
@@ -254,6 +255,8 @@ function Printing({ plate, printer }: { plate: PlateDetail; printer: PrinterView
   const percent = progress?.percent;
   const left = minutesLeft(progress?.remainingMinutes);
   const name = plate.printer.name;
+  // Its camera, only for a print sent from here that the printer is not known to have swapped for another.
+  const watchable = Boolean(printer?.configured && plate.taskName && !(live?.subtask && live.subtask !== plate.taskName));
 
   return (
     <div className="flex flex-col gap-4">
@@ -272,6 +275,11 @@ function Printing({ plate, printer }: { plate: PlateDetail; printer: PrinterView
             <span>{progress.layer != null && progress.totalLayers ? `Layer ${progress.layer} of ${progress.totalLayers}` : "Getting started"}</span>
             {left && <span>{left}</span>}
           </p>
+        </div>
+      )}
+      {watchable && printer && (
+        <div className="px relative aspect-video overflow-hidden bg-well [--px-c:var(--color-rule)]">
+          <LiveCamera key={plate.code} printer={printer} plate={plate.code} poster />
         </div>
       )}
       {ours && printer && <Temperatures live={ours} model={printer.model} />}

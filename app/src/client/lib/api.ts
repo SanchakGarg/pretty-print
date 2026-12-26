@@ -725,6 +725,10 @@ export function useToolheadAction() {
 /** Wait until the camera sends its first picture. Throws, with what to do, when it can't be shown. */
 export const checkCamera = (code: string, signal?: AbortSignal) => request<{ ok: true }>(`/printers/${encodeURIComponent(code)}/camera?check`, { signal });
 
+/** The same camera through a plate, while that plate is printing: makers may watch their own print this way. */
+export const plateCameraUrl = (code: string, take: number) => `/api/plates/${encodeURIComponent(code)}/camera?take=${take}`;
+export const checkPlateCamera = (code: string, signal?: AbortSignal) => request<{ ok: true }>(`/plates/${encodeURIComponent(code)}/camera?check`, { signal });
+
 /** Printers with the profiles each can print with. Under its own key: live printer news does not change it. 502 while the slicer is away. */
 // Every 10 s: what is loaded in each AMS and toolhead, and which nozzles, can change at the printer.
 export const usePrintOptions = () => useQuery({ queryKey: keys.printOptions, queryFn: () => request<PrintOptions>("/printers/options"), staleTime: 5_000, refetchInterval: 10_000 });

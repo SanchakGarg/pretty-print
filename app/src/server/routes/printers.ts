@@ -1,5 +1,5 @@
 import { and, count, eq, isNull, ne } from "drizzle-orm";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 
 import {
@@ -654,6 +654,50 @@ async function withTrays(cached: PrintOptions): Promise<PrintOptions> {
   );
 }
 
+/**
+ * A printer's camera, live, as MJPEG for an <img>, or with ?check just
+ * { ok: true } once it answers. Shared by the printer page (admins) and a
+ * plate's page while that plate is printing (see plates' /:code/camera).
+ */
+export async function cameraFeed(c: Context, printer: Printer): Promise<Response> {
+  const signal = c.req.raw.signal;
+  const check = c.req.query("check") !== undefined;
+  let target: CameraTarget;
+  if (printer.link === "bambu") target = cameraOf(printer);
+  else {
+    const other = getOtherLink(printer.id);
+    const found = await otherCameraOf(printer, other);
+    if (found.kind === "snapshot")
+      return streamSnapshots(
+        printer,
+        found.url,
+        check,
+        signal,
+        other?.wakeCamera ? () => other.wakeCamera!() : undefined,
+      );
+    if (found.kind === "mjpeg")
+      return proxyMjpeg(printer, found.url, check, signal);
+    // Any RTSP stream goes through ffmpeg like Bambu's; its login, if any, is in the address.
+    target = {
+      id: printer.id,
+      kind: "rtsps",
+      host: printer.host ?? "",
+      accessCode: "",
+      url: found.url,
+    };
+  }
+  const session = await openCamera(target, signal).catch((error) => {
+    throw error instanceof CameraError
+      ? new HttpError(502, error.message)
+      : error;
+  });
+  if (check) {
+    session.close();
+    return c.json({ ok: true });
+  }
+  return mjpegResponse(session, signal);
+}
+
 const PrinterOrder = z.object({ codes: z.array(z.string().min(1).max(40)).min(1).max(200) });
 
 /**
@@ -903,42 +947,7 @@ export const printerRoutes = new Hono()
       .where(eq(printers.code, normaliseCode(c.req.param("code"))))
       .limit(1);
     if (!printer) throw notFound();
-    const signal = c.req.raw.signal;
-    const check = c.req.query("check") !== undefined;
-    let target: CameraTarget;
-    if (printer.link === "bambu") target = cameraOf(printer);
-    else {
-      const other = getOtherLink(printer.id);
-      const found = await otherCameraOf(printer, other);
-      if (found.kind === "snapshot")
-        return streamSnapshots(
-          printer,
-          found.url,
-          check,
-          signal,
-          other?.wakeCamera ? () => other.wakeCamera!() : undefined,
-        );
-      if (found.kind === "mjpeg")
-        return proxyMjpeg(printer, found.url, check, signal);
-      // Any RTSP stream goes through ffmpeg like Bambu's; its login, if any, is in the address.
-      target = {
-        id: printer.id,
-        kind: "rtsps",
-        host: printer.host ?? "",
-        accessCode: "",
-        url: found.url,
-      };
-    }
-    const session = await openCamera(target, signal).catch((error) => {
-      throw error instanceof CameraError
-        ? new HttpError(502, error.message)
-        : error;
-    });
-    if (check) {
-      session.close();
-      return c.json({ ok: true });
-    }
-    return mjpegResponse(session, signal);
+    return cameraFeed(c, printer);
   })
 
   /**

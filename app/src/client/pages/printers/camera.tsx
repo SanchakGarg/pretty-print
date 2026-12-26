@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { cameraUrl, checkCamera } from "@client/lib/api";
+import { cameraUrl, checkCamera, checkPlateCamera, plateCameraUrl } from "@client/lib/api";
 import { Badge } from "@client/ui/badge";
 import { Button } from "@client/ui/button";
 import { PixelIcon } from "@client/ui/pixel/icons";
@@ -13,7 +13,20 @@ type Step = { step: "off" } | { step: "connecting" } | { step: "live" } | { step
  * feed until someone stops it. The server is asked first, so a camera that
  * can't be shown says why (an <img> can't read an error).
  */
-export function LiveCamera({ printer, request = 0 }: { printer: Pick<PrinterView, "code" | "name">; /** Goes up each time something else (the right-click menu) asks to start watching. */ request?: number }) {
+export function LiveCamera({
+  printer,
+  request = 0,
+  plate,
+  poster = false,
+}: {
+  printer: Pick<PrinterView, "code" | "name">;
+  /** Goes up each time something else (the right-click menu) asks to start watching. */
+  request?: number;
+  /** Watch through this plate (while it prints) rather than the printer itself: makers may do that for their own print. */
+  plate?: string;
+  /** Stopped, fill the box with a quiet poster and a play button, instead of a button in the corner over a drawing. */
+  poster?: boolean;
+}) {
   const [state, setState] = useState<Step>({ step: "off" });
   const [take, setTake] = useState(0);
   const start = () => {
@@ -30,13 +43,29 @@ export function LiveCamera({ printer, request = 0 }: { printer: Pick<PrinterView
   useEffect(() => {
     if (state.step !== "connecting") return;
     const controller = new AbortController();
-    checkCamera(printer.code, controller.signal)
+    (plate ? checkPlateCamera(plate, controller.signal) : checkCamera(printer.code, controller.signal))
       .then(() => setState({ step: "live" }))
       .catch((error: Error) => {
         if (error.name !== "AbortError") setState({ step: "failed", message: error.message });
       });
     return () => controller.abort();
-  }, [state.step, take, printer.code]);
+  }, [state.step, take, printer.code, plate]);
+
+  if (state.step === "off" && poster) {
+    return (
+      <div className="squared absolute inset-0 grid place-items-center bg-well p-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <span className="px grid size-11 place-items-center bg-card text-quiet [--px-c:var(--color-rule)]">
+            <PixelIcon name="eye" size={20} />
+          </span>
+          <p className="m-0 max-w-[16rem] text-[0.88rem] leading-snug text-quiet">See it on the {printer.name}'s bed through its camera.</p>
+          <Button size="s" icon="play" onClick={start}>
+            Watch live
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (state.step === "off") {
     return (
@@ -51,7 +80,7 @@ export function LiveCamera({ printer, request = 0 }: { printer: Pick<PrinterView
   return (
     <div className="absolute inset-0 z-10" aria-live="polite">
       {state.step === "live" ? (
-        <Feed src={cameraUrl(printer.code, take)} name={printer.name} onBroken={() => setState({ step: "failed", message: "The camera stopped sending pictures." })} />
+        <Feed src={plate ? plateCameraUrl(plate, take) : cameraUrl(printer.code, take)} name={printer.name} onBroken={() => setState({ step: "failed", message: "The camera stopped sending pictures." })} />
       ) : state.step === "connecting" ? (
         <div className="grid size-full place-items-center bg-black/55">
           <span className="px inline-flex items-center gap-2 bg-card px-3 py-2 text-[0.9rem] font-semibold [--px-c:var(--color-rule)]">
