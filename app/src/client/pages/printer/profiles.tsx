@@ -1,6 +1,6 @@
 import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
 
-import { useMe, usePrinters } from "@client/lib/api";
+import { useFilaments, useMe, usePrinters } from "@client/lib/api";
 import {
   useAddColour,
   useAddProfiles,
@@ -28,6 +28,8 @@ import { Skeleton } from "@client/ui/surface";
 import { Tabs } from "@client/ui/tabs";
 import { useToast } from "@client/ui/toast";
 import type { PrinterView } from "@shared/api";
+import { choosableFilament } from "@shared/filaments";
+import { isHexId } from "@shared/profile-colours";
 import type { PrinterProfiles, ProfileColourView, ProfileGroupView, ProfileKind, ProfileView, TrayView } from "@shared/profiles";
 
 import { ALL_COLOURS, profileColourLook } from "./colours";
@@ -236,6 +238,9 @@ function ProfileRow({ code, profile, onEdit, onConfirm }: { code: string; profil
   const [custom, setCustom] = useState(false);
   const added = new Set(profile.colours.map((c) => c.colourId));
   const left = ALL_COLOURS.filter((c) => !added.has(c.id));
+  // Custom colours other printers' profiles of this material have already: pick one instead of making it again.
+  useFilaments();
+  const shared = filament ? (choosableFilament(profile.filamentType?.trim().toUpperCase())?.colours ?? []).filter((c) => isHexId(c.id) && !added.has(c.id)) : [];
   // Adding only adds: the swatch appears, and a click on it opens its settings.
   const add = (colourId: string, name?: string | null, stops?: string[] | null) =>
     addColour.mutateAsync({ profileId: profile.id, colourId, name, stops }).then((made) => {
@@ -287,9 +292,14 @@ function ProfileRow({ code, profile, onEdit, onConfirm }: { code: string; profil
             value={null}
             placeholder="+ Colour"
             disabled={addColour.isPending}
-            onChange={(colourId) => (colourId === CUSTOM ? setCustom(true) : void add(colourId).catch((e: unknown) => toast.oops(e)))}
+            onChange={(colourId) => {
+              if (colourId === CUSTOM) return setCustom(true);
+              const from = shared.find((c) => c.id === colourId);
+              void add(colourId, from?.given ?? null, from?.stops ?? null).catch((e: unknown) => toast.oops(e));
+            }}
             options={[
               ...left.map((c) => ({ value: c.id, label: c.name, lead: <Swatch hex={c.hex} /> })),
+              ...shared.map((c) => ({ value: c.id, label: c.name, hint: "Used on another printer", lead: <Swatch hex={c.stops && c.stops.length > 1 ? c.stops : c.hex} /> })),
               { value: CUSTOM, label: "Custom colour…", hint: "By hex code, or a gradient", lead: <span aria-hidden className="size-4 flex-none rounded-full bg-[conic-gradient(#e5383b,#ffd02e,#37b24d,#3b7dd8,#8e5bd0,#e5383b)] shadow-[0_0_0_1.5px_var(--color-ink)]" /> },
             ]}
           />

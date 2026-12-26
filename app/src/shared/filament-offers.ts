@@ -20,7 +20,7 @@ export function filamentsFrom(profiles: readonly ProfileOffer[]): Filament[] {
     for (const c of p.colours) {
       if (colours.has(c.colourId)) continue;
       const hex = hexOfColourId(c.colourId) ?? c.stops?.[0] ?? null;
-      if (hex) colours.set(c.colourId, { id: c.colourId, name: colourLabel(c.colourId, c.name, c.stops), hex });
+      if (hex) colours.set(c.colourId, { id: c.colourId, name: colourLabel(c.colourId, c.name, c.stops), hex, given: c.name, stops: c.stops });
     }
     if (colours.size) byType.set(type, colours);
   }

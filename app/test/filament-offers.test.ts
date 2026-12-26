@@ -22,6 +22,13 @@ describe("filaments from profiles", () => {
     ]);
     expect(list[2]).toMatchObject({ label: "ASA", hint: "", weighWith: STOCK_FILAMENTS[0]!.weighWith });
   });
+  it("keeps a custom colour's own name and gradient, so another printer can add the same one", () => {
+    const [pla] = filamentsFrom([{ filamentType: "PLA", colours: [{ colourId: "#FF0000", name: null, stops: ["#FF0000", "#0000FF"] }, { colourId: "#1A2B3C", name: "Sky", stops: null }] }]);
+    expect(pla!.colours.map((c) => [c.id, c.given, c.stops])).toEqual([
+      ["#FF0000", null, ["#FF0000", "#0000FF"]],
+      ["#1A2B3C", "Sky", null],
+    ]);
+  });
   it("leaves out profiles with no colour or no type", () => {
     expect(filamentsFrom([offer("PETG"), offer(null, "red")])).toEqual([]);
   });

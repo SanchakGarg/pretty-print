@@ -5,7 +5,14 @@
  * shows once one of its profiles has a colour. The stock list below is the
  * fallback, and the palette a profile colour picks from.
  */
-export type Colour = { id: string; name: string; hex: string };
+export type Colour = {
+  id: string;
+  name: string;
+  hex: string;
+  /** A custom colour from a profile: the name it was given (null: it goes by its hex), and its gradient stops. */
+  given?: string | null;
+  stops?: string[] | null;
+};
 
 const COLOURS = {
   black: { id: "black", name: "Black", hex: "#2b2b2b" },
