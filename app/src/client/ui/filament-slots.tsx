@@ -116,10 +116,12 @@ type SlotProps = {
   linked?: string | null;
   /** It shares its spool with the box after it: a chain between the two, saying so. */
   joinNext?: string | null;
+  /** A small × on its corner while hovered or focused (panel only): removes it, or says why it can't (`why`). */
+  remove?: { label: string; why: string | null; onRemove: () => void };
 };
 
 /** One filament: its box, and the control under it. */
-export function Slot({ n, colourHex, empty = false, title, caption, on = false, blocked = null, wrong = false, popover, popoverLabel, onClick, control, linked = null, joinNext = null }: SlotProps) {
+export function Slot({ n, colourHex, empty = false, title, caption, on = false, blocked = null, wrong = false, popover, popoverLabel, onClick, control, linked = null, joinNext = null, remove }: SlotProps) {
   const size = useContext(SizeOf);
   const [open, setOpen] = useState(false);
   const off = Boolean(blocked);
@@ -159,7 +161,7 @@ export function Slot({ n, colourHex, empty = false, title, caption, on = false, 
   );
 
   return (
-    <div className={`relative flex min-w-0 flex-col gap-1.5 ${bar ? "flex-none" : ""}`}>
+    <div className={`group/box relative flex min-w-0 flex-col gap-1.5 ${bar ? "flex-none" : ""}`}>
       {opens ? (
         <Popover.Root open={open} onOpenChange={setOpen}>
           <Popover.Trigger asChild>{box}</Popover.Trigger>
@@ -179,8 +181,28 @@ export function Slot({ n, colourHex, empty = false, title, caption, on = false, 
         box
       )}
       {joinNext && <Chain words={joinNext} />}
+      {remove && size === "panel" && <RemoveX {...remove} />}
       {control && !bar && <div className="min-w-0">{control}</div>}
     </div>
+  );
+}
+
+/** The × on a box's corner: shown while the box is hovered or the × focused; greyed with the reason when it can't. */
+function RemoveX({ label, why, onRemove }: { label: string; why: string | null; onRemove: () => void }) {
+  const said = why ? `${label}: ${why}` : label;
+  return (
+    <button
+      type="button"
+      title={said}
+      aria-label={said}
+      aria-disabled={Boolean(why) || undefined}
+      onClick={() => !why && onRemove()}
+      className={`pointer-events-none absolute -right-1.5 -top-1.5 z-[3] grid size-[18px] place-items-center rounded-full border-[1.5px] bg-card opacity-0 outline-none transition-opacity group-hover/box:pointer-events-auto group-hover/box:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-3 focus-visible:outline-offset-1 focus-visible:outline-link ${
+        why ? "cursor-not-allowed border-(--ui-off-edge) text-faint" : "cursor-pointer border-ink text-text hover:border-back hover:bg-back-wash hover:text-back-deep"
+      }`}
+    >
+      <PixelIcon name="x" size={9} />
+    </button>
   );
 }
 

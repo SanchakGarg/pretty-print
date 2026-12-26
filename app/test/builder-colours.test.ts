@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Printer } from "@client/pages/plate-builder/choices";
-import { MIXED, boxBlock, canPaintColour, colourOrder, emptyBox, groupForPlates, isEmptyBox, materialOfSpool, nearestSpool, orderPalette, placesToPick, renumberFeatures, renumberPaint, spoolClash, packFilaments, paletteName, rebind, reopenPalette, spoolsOf, startOneFilament, startPalette, withBase, withSpool } from "@client/pages/plate-builder/filaments";
+import { MIXED, boxBlock, canPaintColour, colourOrder, emptyBox, groupForPlates, isEmptyBox, materialOfSpool, nearestSpool, orderPalette, placesToPick, renumberFeatures, renumberPaint, spoolClash, packFilaments, paletteName, rebind, removeBox, removeInto, reopenPalette, spoolsOf, startOneFilament, startPalette, withBase, withSpool } from "@client/pages/plate-builder/filaments";
 import type { PlateFilament } from "@shared/api";
 
 const printer = (over: Partial<Printer>): Printer =>
@@ -365,5 +365,41 @@ describe("boxes in the printer's order", () => {
     ]);
     expect(placesToPick(h2c).map((s) => s.place)).toEqual(["AMS 1 · 1", "AMS 1 · 2", "AMS 2 · 1", "AMS 2 · 2", "AMS 2 · 3", "Ext"]);
     expect(placesToPick(printer({ trays: [] }))).toEqual([]);
+  });
+});
+
+describe("removing a box", () => {
+  const box = (over: Partial<PlateFilament>): PlateFilament => ({ material: "PLA", colourName: "Red", colourHex: "#e5383b", profile: "p", spoolColourId: null, tray: null, extruder: null, ...over });
+  const red = box({});
+  const pink = box({ colourName: "Pink", colourHex: "#f06595" });
+  const black = box({ colourName: "Black", colourHex: "#1d1d1f" });
+  const petg = box({ material: "PETG", colourName: "Red", colourHex: "#e5383b" });
+
+  it("moves the boxes after it up one, and what printed in it to the box it goes into", () => {
+    const { filaments, slotMap } = removeBox([black, red, petg, pink], 2, 4);
+    expect(filaments).toEqual([black, petg, pink]);
+    expect([...slotMap]).toEqual([[1, 1], [2, 3], [3, 2], [4, 3]]);
+    expect(renumberPaint({ enforce: [], block: [], colour: { base: 2, slots: { "1": [4], "4": [5] } } }, slotMap).colour).toEqual({ base: 3, slots: { "1": [4] } });
+    expect(renumberFeatures({ walls: 2, support: 4, infill: 0 }, slotMap)).toEqual({ walls: 3, support: 3, infill: 0 });
+  });
+
+  it("removes box 1: the next is box 1, and a part with no colour of its own goes with the box it goes into", () => {
+    const { filaments, slotMap } = removeBox([red, black, pink], 1, 3);
+    expect(filaments).toEqual([black, pink]);
+    expect([...slotMap]).toEqual([[1, 2], [2, 1], [3, 2]]);
+    expect(renumberPaint({ enforce: [], block: [] }, slotMap).colour).toEqual({ base: 2, slots: {} });
+  });
+
+  it("goes into the nearest colour of its own material, else box 1", () => {
+    expect(removeInto([black, red, petg, pink], [2], 2, false)).toBe(4);
+    expect(removeInto([black, petg], [2], 2, false)).toBe(1);
+    expect(removeInto([petg, red], [1], 1, false)).toBe(2);
+    expect(removeInto([red, emptyBox()], [1], 1, false)).toBe(0);
+  });
+
+  it("skips a box of its material that would put two kinds on one nozzle", () => {
+    // Pink is on the right nozzle with the PETG in use there; black is on the left.
+    const list = [box({ ...red, extruder: 1 }), box({ ...petg, extruder: 0 }), box({ ...pink, extruder: 0 }), box({ ...black, extruder: 1 })];
+    expect(removeInto(list, [1, 2], 1, false)).toBe(4);
   });
 });

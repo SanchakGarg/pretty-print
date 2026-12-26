@@ -6,6 +6,8 @@ import { useHomes } from "@client/lib/home";
 import { Switch } from "@client/ui/checkbox";
 import { NumberField, TextArea } from "@client/ui/fields";
 import { FilamentSlots, Reasons, Slot, SlotHeading } from "@client/ui/filament-slots";
+import { Button } from "@client/ui/button";
+import { Dialog } from "@client/ui/overlay";
 import { Spool3D } from "@client/ui/spool";
 import { PixelIcon, type IconName } from "@client/ui/pixel/icons";
 import { Select, Swatch, type Option } from "@client/ui/select";
@@ -73,6 +75,18 @@ export type Boxes = {
   reports: boolean;
   /** Adds an empty box; missing when no more fit (10, or a printer that holds one filament). */
   onAdd?: () => void;
+  /** Taking a box away; missing where boxes can't be removed. */
+  remove?: {
+    /** Why box `slot` can't go (it is the only one), or null when it can. */
+    why: (slot: number) => string | null;
+    /** What prints in it ("2 objects", "the supports"): empty when nothing does, and it goes at once. */
+    uses: (slot: number) => string[];
+    /** The box that prints it instead, by default: the nearest of its material. */
+    into: (slot: number) => number;
+    /** Why box `into` can't print it instead (two kinds on one nozzle), or null when it can. */
+    refuse: (slot: number, into: number) => string | null;
+    onRemove: (slot: number, into: number) => void;
+  };
 };
 
 /** One place on the printer, as a box's popover lists it. */
@@ -499,6 +513,15 @@ export function Panel({ options, material, colourHex, colourName, printerView, p
 function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; boxes: Boxes; plateProfile: string }) {
   const mustPick = mustPickFilament(printer);
   const one = boxes.list.length === 1 && !boxes.onAdd;
+  // The box asked about before it goes, while something prints in it.
+  const [removing, setRemoving] = useState<number | null>(null);
+  const remove = one ? undefined : boxes.remove;
+  /** Box `slot` goes: at once when nothing prints in it, else after asking where that prints instead. */
+  const removeBox = (slot: number) => {
+    if (!remove || remove.why(slot)) return;
+    if (remove.uses(slot).length === 0) return remove.onRemove(slot, remove.into(slot) || (slot === 1 ? 2 : 1));
+    setRemoving(slot);
+  };
   const profileOf = (f: PlateFilament, slot: number) => (slot === 1 ? plateProfile || f.profile : f.profile);
   // What each box needs said under the row: no profile of its material yet, or one to pick by hand.
   const hints = boxes.list.flatMap((f, i) => {
@@ -537,8 +560,9 @@ function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; box
               title={title}
               wrong={!empty && !known}
               popoverLabel={`Colours for ${slot}`}
+              remove={remove && { label: `Remove box ${slot}`, why: remove.why(slot), onRemove: () => removeBox(slot) }}
               popover={
-                empty && !boxes.places
+                empty && !boxes.places && !remove
                   ? undefined
                   : (close) => (
                       <BoxColours
@@ -549,6 +573,7 @@ function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; box
                         reports={boxes.reports}
                         onSpool={(key) => (boxes.onSpool(slot, key), close())}
                         onPick={(c) => (boxes.onColour(slot, c), close())}
+                        remove={remove && { why: remove.why(slot), onRemove: () => (close(), removeBox(slot)) }}
                       />
                     )
               }
@@ -569,6 +594,7 @@ function FilamentBoxes({ printer, boxes, plateProfile }: { printer: Printer; box
         })}
       </FilamentSlots>
       {hints}
+      {remove && removing !== null && boxes.list[removing - 1] && <RemoveBox slot={removing} list={boxes.list} remove={remove} onClose={() => setRemoving(null)} />}
     </div>
   );
 }
@@ -685,7 +711,26 @@ function LoadedSpools({ spools, toolchanger, onPick }: { spools: BoxSpool[]; too
  * What opens from a box: the spools on the printer, then its profile's colours, the box's own marked. A spool
  * ties the box to it; a colour makes the box that colour (an empty box has only the spools).
  */
-function BoxColours({ printer, box, profile, spools, reports, onSpool, onPick }: { printer: Printer; box: PlateFilament; profile: string; spools: BoxSpool[]; reports: boolean; onSpool: (key: string) => void; onPick: (colour: Colour) => void }) {
+function BoxColours({
+  printer,
+  box,
+  profile,
+  spools,
+  reports,
+  onSpool,
+  onPick,
+  remove,
+}: {
+  printer: Printer;
+  box: PlateFilament;
+  profile: string;
+  spools: BoxSpool[];
+  reports: boolean;
+  onSpool: (key: string) => void;
+  onPick: (colour: Colour) => void;
+  /** The "Remove this box" line at the bottom, for touch screens (the × shows only on hover). */
+  remove?: { why: string | null; onRemove: () => void };
+}) {
   const empty = isEmptyBox(box);
   const colours = empty ? [] : coloursOf(printer, box.material, profile);
   const own = printer.filaments.find((p) => p.name === profile)?.colours?.length;
@@ -732,9 +777,67 @@ function BoxColours({ printer, box, profile, spools, reports, onSpool, onPick }:
           {far && <p className="m-0 text-[0.76rem] leading-snug text-faint">A colour far from {tied!.spool.place}'s unties this box from it; Send then picks the nearest spool.</p>}
         </>
       )}
+      {remove && (
+        <button
+          type="button"
+          title={remove.why ?? undefined}
+          aria-disabled={Boolean(remove.why) || undefined}
+          onClick={() => !remove.why && remove.onRemove()}
+          className={`-mx-1 -mb-1 flex items-center gap-2 rounded-[7px_3px_6px_4px/4px_6px_3px_7px] border-t-2 border-dashed border-rule px-2 py-1.5 text-left text-[0.84rem] outline-none transition-colors focus-visible:outline-3 focus-visible:outline-link ${
+            remove.why ? "cursor-not-allowed text-faint" : "cursor-pointer text-back-deep hover:bg-back-wash"
+          }`}
+        >
+          <PixelIcon name="trash" size={12} className="flex-none" />
+          Remove this box
+        </button>
+      )}
     </>
   );
 }
+
+/**
+ * Asks before a box that something prints in goes: what does, and the box it prints in instead (the nearest
+ * of its material by default; any other with a filament can be picked, unless it would mix kinds on a nozzle).
+ */
+function RemoveBox({ slot, list, remove, onClose }: { slot: number; list: readonly PlateFilament[]; remove: NonNullable<Boxes["remove"]>; onClose: () => void }) {
+  const [into, setInto] = useState(() => remove.into(slot));
+  const uses = remove.uses(slot);
+  const plural = uses.length > 1 || /^\d+ objects$/.test(uses[0] ?? "");
+  const boxWords = (n: number) => `box ${n} (${list[n - 1]!.material} · ${list[n - 1]!.colourName})`;
+  const options = list.flatMap((f, i): Option[] => {
+    const n = i + 1;
+    if (n === slot || isEmptyBox(f)) return [];
+    const why = n === remove.into(slot) ? null : remove.refuse(slot, n);
+    return [{ value: String(n), label: `${n}: ${f.material} · ${f.colourName}`, lead: <Swatch hex={f.colourHex} size={14} />, disabled: Boolean(why), hint: why ?? undefined }];
+  });
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Remove box ${slot}?`}
+      footer={
+        <>
+          <Button onClick={onClose} autoFocus>
+            Keep it
+          </Button>
+          <Button kind="danger" icon="trash" disabled={!list[into - 1]} onClick={() => (remove.onRemove(slot, into), onClose())}>
+            Remove
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="m-0 text-[0.95rem] leading-snug text-quiet">
+          Box {slot} is used by {joinWords(uses)}. {plural ? "They'll" : "It'll"} print in {list[into - 1] ? boxWords(into) : "another box"}.
+        </p>
+        <Select label="Print in" options={options} value={String(into)} onChange={(v) => setInto(Number(v))} size="s" />
+      </div>
+    </Dialog>
+  );
+}
+
+/** "a", "a and b", "a, b and c". */
+const joinWords = (words: readonly string[]) => (words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
 /** "its page": the printer's page, where its profiles are added. */
 function AddOnPage({ code }: { code: string }) {

@@ -52,8 +52,8 @@ import { NO_COLOUR_SETTINGS, hexOfColourId } from "@shared/profile-colours";
 import { groupByFilament } from "@shared/progress";
 import { canSlice } from "@shared/roles";
 import { DEFAULT_PLATE_NAME, PLATE_NAME_MAX, tidyPlateName } from "@shared/plate-name";
-import { plateSlotsUsed } from "@shared/plate-filaments";
-import type { PrintSettings } from "@shared/print-settings";
+import { plateSlotsUsed, slotsUsed } from "@shared/plate-filaments";
+import { FEATURE_FILAMENTS, type PrintSettings } from "@shared/print-settings";
 import { loadModel } from "@shared/geometry/load";
 import { EMPTY_PAINT, type SupportPaint } from "@shared/geometry/paint";
 import { matrixOf } from "@shared/geometry/placement";
@@ -83,6 +83,8 @@ import {
   rebind,
   renumberFeatures,
   renumberPaint,
+  removeBox,
+  removeInto,
   reopenPalette,
   singleNozzleOf,
   spoolClash,
@@ -582,6 +584,41 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
   };
   /** One more box, empty, at the end. */
   const addBox = () => setFilamentsOf(tab, [...(filaments[tab] ?? []), emptyBox()]);
+
+  /** Why box `slot` can't be removed, or null when it can: it is the only one, or the plate is with its printer. */
+  const removeWhy = (slot: number): string | null => {
+    const list = filaments[tab] ?? [];
+    if (list.length <= 1) return "The plate needs at least one filament box.";
+    if (locked) return "The boxes stay as they are now the plate is with its printer.";
+    if (usedOf(tab).includes(slot) && removeInto(list, usedOf(tab), slot, singleHere) === 0) return "Objects print in this box: pick a filament for another box first.";
+    return null;
+  };
+  /** What prints in box `slot` ("2 objects", "the supports"), or [] when nothing does. */
+  const usesOfBox = (slot: number): string[] => {
+    const parts = new Set(Object.entries(layout.paint).flatMap(([id, p]) => (slotsUsed(p.colour).includes(slot) ? [id] : [])));
+    const objects = layout.copies.filter((c) => parts.has(c.partId)).length;
+    const features = FEATURE_FILAMENTS.filter((f) => choices[tab]!.settings.featureFilaments?.[f.key] === slot).map((f) => `the ${f.label.toLowerCase()}`);
+    return [...(objects ? [objects === 1 ? "1 object" : `${objects} objects`] : []), ...features];
+  };
+  /**
+   * Removes box `slot`: what printed in it prints in box `into`, in every step of the plate's history (so undo
+   * stays in step), the walls' and supports' slots and the brush too; the boxes after it move up one. The box
+   * list itself is not in the history: undo doesn't bring a box back.
+   */
+  const removeBoxAt = (slot: number, into: number) => {
+    const list = filaments[tab] ?? [];
+    if (removeWhy(slot) || into === slot || !list[into - 1]) return;
+    const { filaments: rest, slotMap } = removeBox(list, slot, into);
+    remap(tab, (l) => mapPaint(l, (p) => renumberPaint(p, slotMap)));
+    setBrush((b) => slotMap.get(b) ?? 1);
+    setChoices((all) => {
+      const c = all[tab]!;
+      const features = renumberFeatures(c.settings.featureFilaments, slotMap);
+      return features ? { ...all, [tab]: { ...c, settings: { ...c.settings, featureFilaments: features } } } : all;
+    });
+    // Box 1 gone: the box now first gives the plate its own profile.
+    commitBoxes(tab, rest, { first: slot === 1 });
+  };
 
   const pick = useCallback((id: string | null, adding = false) => {
     setSelected((before) => {
@@ -1887,6 +1924,13 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
                 reports: printer.reportsFilament,
                 // More boxes on a printer that holds several filaments, up to 10.
                 onAdd: colourHere && capacityOf(printer, printerView) > 1 && (filaments[tab]?.length ?? 0) < MAX_SLOTS ? addBox : undefined,
+                remove: {
+                  why: removeWhy,
+                  uses: usesOfBox,
+                  into: (slot) => removeInto(filaments[tab] ?? [], usedOf(tab), slot, singleHere),
+                  refuse: (slot, into) => boxBlock(filaments[tab] ?? [], usedOf(tab).filter((s) => s !== slot), into, singleHere, whereOn(printer)),
+                  onRemove: removeBoxAt,
+                },
               }}
               colourSlots={coloursOf(tab) > 1 ? filaments[tab] : undefined}
               tower={towerHere}

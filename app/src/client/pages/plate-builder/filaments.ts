@@ -403,6 +403,39 @@ export function orderPalette(filaments: readonly PlateFilament[], printer: Pick<
   return { filaments: moved ? out : [...filaments], slotMap, moved };
 }
 
+/**
+ * The boxes without box `slot`: the ones after it move up one, and whatever printed in it prints in box `into`
+ * instead. `slotMap` takes each old slot (from 1) to its new one, the removed one to `into`'s, for renumberPaint
+ * and renumberFeatures.
+ */
+export function removeBox(filaments: readonly PlateFilament[], slot: number, into: number): { filaments: PlateFilament[]; slotMap: Map<number, number> } {
+  const after = (s: number) => (s > slot ? s - 1 : s);
+  const slotMap = new Map(filaments.map((_, i) => [i + 1, i + 1 === slot ? after(into) : after(i + 1)]));
+  return { filaments: filaments.filter((_, i) => i !== slot - 1), slotMap };
+}
+
+/**
+ * The box to print in instead of box `slot` when it is removed: the nearest in colour of its material that
+ * keeps one kind per nozzle with the other boxes in use (`used`: slots from 1); else box 1 (box 2 when box 1
+ * is the one going). 0 when no other box has a filament.
+ */
+export function removeInto(filaments: readonly PlateFilament[], used: readonly number[], slot: number, singleNozzle: boolean): number {
+  const box = filaments[slot - 1];
+  const rest = used.filter((s) => s !== slot);
+  let best: { slot: number; d: number } | null = null;
+  filaments.forEach((f, i) => {
+    if (i === slot - 1 || !box || isEmptyBox(box) || isEmptyBox(f) || family(f.material) !== family(box.material)) return;
+    if (boxBlock(filaments, rest, i + 1, singleNozzle)) return;
+    const d = colourDistance(f.colourHex, box.colourHex);
+    if (!best || d < best.d) best = { slot: i + 1, d };
+  });
+  const found = (best as { slot: number } | null)?.slot;
+  if (found) return found;
+  const first = slot === 1 ? 2 : 1;
+  if (filaments[first - 1] && !isEmptyBox(filaments[first - 1]!)) return first;
+  return filaments.findIndex((f, i) => i !== slot - 1 && !isEmptyBox(f)) + 1;
+}
+
 /** A part's paint with its colour slots renumbered through `to` (old slot to new, every slot in it). No colour of its own is slot 1's. */
 export function renumberPaint(paint: PartPaint, to: ReadonlyMap<number, number>): PartPaint {
   if (!paint.colour && (to.get(1) ?? 1) === 1) return paint;
