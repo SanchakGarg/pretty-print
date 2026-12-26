@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 import { Link, useParams } from "react-router";
 
 import { usePrinters, useSavePrinter, useUpdatePrinter } from "@client/lib/api";
@@ -76,8 +76,22 @@ export default function PrinterPage() {
   return <Printer printer={printer} />;
 }
 
+/** True when the page has its two columns side by side (Tailwind's lg); below it everything stacks. */
+function useTwoColumns() {
+  const query = "(min-width: 64rem)";
+  return useSyncExternalStore(
+    (onChange) => {
+      const list = window.matchMedia(query);
+      list.addEventListener("change", onChange);
+      return () => list.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+  );
+}
+
 function Printer({ printer }: { printer: PrinterView }) {
   const [settingUp, setSettingUp] = useState(false);
+  const wide = useTwoColumns();
   const menu = usePrinterMenu(printer, { page: true, onSetUp: () => setSettingUp(true) });
   const shown = jobShownOf(printer);
 
@@ -93,7 +107,7 @@ function Printer({ printer }: { printer: PrinterView }) {
       }
     >
       <div {...menu} className="grid items-start gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-        <Left printer={printer} />
+        <Left printer={printer} settings={wide} />
         <div className="flex min-w-0 flex-col gap-6">
           <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
             <div className="min-w-0">
@@ -125,6 +139,8 @@ function Printer({ printer }: { printer: PrinterView }) {
           <MaintenanceSection printer={printer} />
 
           <Lan printer={printer} onChange={() => setSettingUp(true)} />
+
+          {!wide && <SettingsFold printer={printer} />}
         </div>
       </div>
       <PrinterHistory printer={printer} />
@@ -133,8 +149,8 @@ function Printer({ printer }: { printer: PrinterView }) {
   );
 }
 
-/** The drawing, with the "Watch live" camera button over it, and the printer's own profiles under it. */
-function Left({ printer }: { printer: PrinterView }) {
+/** The drawing, with the "Watch live" camera button over it, and (side by side) the printer's nozzles and profiles under it. */
+function Left({ printer, settings }: { printer: PrinterView; settings: boolean }) {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div className="ground px relative flex h-[320px] items-end justify-center overflow-hidden sm:h-[400px] lg:h-[430px]">
@@ -142,9 +158,30 @@ function Left({ printer }: { printer: PrinterView }) {
         <PrinterArt {...drawingOf(printer)} className="relative mb-[24px] !h-[260px] !w-[336px] sm:!h-[325px] sm:!w-[420px] lg:!h-[351px] lg:!w-[454px]" />
         {printer.configured && <LiveCamera key={`${printer.code}-${printer.host}`} printer={printer} />}
       </div>
-      <NozzleSection printer={printer} />
-      <ProfileSections printer={printer} />
+      {settings && (
+        <>
+          <NozzleSection printer={printer} />
+          <ProfileSections printer={printer} />
+        </>
+      )}
     </div>
+  );
+}
+
+/** Stacked (phones, narrow windows): the nozzles and profiles go last, folded away until opened. */
+function SettingsFold({ printer }: { printer: PrinterView }) {
+  return (
+    <details className="group/set border-t border-rule pt-4">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 outline-none focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-link [&::-webkit-details-marker]:hidden">
+        <PixelIcon name="nozzle" size={16} className="flex-none text-quiet" />
+        <span className="flex-1 text-[0.78rem] font-semibold uppercase tracking-[0.06em] text-faint">Nozzles and profiles</span>
+        <PixelIcon name="down" size={14} className="flex-none text-quiet transition-transform group-open/set:rotate-180" />
+      </summary>
+      <div className="mt-4 flex flex-col gap-6">
+        <NozzleSection printer={printer} />
+        <ProfileSections printer={printer} />
+      </div>
+    </details>
   );
 }
 
