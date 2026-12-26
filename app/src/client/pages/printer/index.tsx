@@ -107,6 +107,11 @@ function Printer({ printer }: { printer: PrinterView }) {
       }
     >
       <div {...menu} className="grid items-start gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        {/* On a phone the page is one column: E-stop and Sync now come first, above the camera. */}
+        <div className="flex items-center justify-end gap-2 lg:hidden">
+          <EStop printer={printer} />
+          <SyncButton printers={[printer]} label="Sync now" />
+        </div>
         <Left printer={printer} settings={wide} />
         <div className="flex min-w-0 flex-col gap-6">
           <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
@@ -116,7 +121,7 @@ function Printer({ printer }: { printer: PrinterView }) {
               </p>
               <IdChip code={printer.code} className="mt-1.5" />
             </div>
-            <div className="flex flex-col items-end gap-2">
+            <div className="flex flex-col items-end gap-2 max-lg:hidden">
               <div className="flex items-center gap-2">
                 <EStop printer={printer} />
                 <SyncButton printers={[printer]} label="Sync now" />
