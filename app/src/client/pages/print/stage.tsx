@@ -16,11 +16,11 @@ const ModelViewer = lazy(() => import("@client/ui/model-viewer"));
  * The selected part, large and in 3D, in the colour picked for it. It is read
  * from the file still on this computer, so it shows before the upload is done.
  */
-export function PartStage({ draft, index, count, busy }: { draft: Draft; index: number; count: number; /** Files are still going up: the buddy sits here and works. */ busy?: boolean }) {
+export function PartStage({ draft, index, count, busy, short = false }: { draft: Draft; index: number; count: number; /** Files are still going up: the buddy sits here and works. */ busy?: boolean; /** A capped height, for the full-width card on the Slicer. */ short?: boolean }) {
   const colour = colourOf(draft.material, draft.colourName);
   return (
     <figure className="m-0">
-      <div data-buddy={busy ? "busy" : undefined} className="px squared relative aspect-[4/3] overflow-hidden bg-(--ui-picture) [--px-c:var(--color-rule)] sm:aspect-[16/10]">
+      <div data-buddy={busy ? "busy" : undefined} className={`px squared relative overflow-hidden bg-(--ui-picture) [--px-c:var(--color-rule)] ${short ? "h-[clamp(13rem,34vh,20rem)]" : "aspect-[4/3] sm:aspect-[16/10]"}`}>
         <Suspense fallback={<Waiting />}>
           {/* A new viewer per part, so each starts turning on its own; a new colour paints the one showing. */}
           <ModelViewer key={draft.key} url={draft.url} format={draft.format} colour={colour?.hex ?? UNPICKED} label={draft.file.name} className="size-full" />

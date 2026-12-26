@@ -187,7 +187,7 @@ export function Composer({ onSent, slicer = false }: { onSent: (job: JobView) =>
           {over && <DropOverlay />}
           <fieldset disabled={sending} className="m-0 flex min-w-0 flex-col gap-5 border-0 p-0">
             <div className="pp-rise flex flex-col gap-3">
-              <PartStage draft={shown} index={shownAt} count={drafts.length} busy={drafts.some((d) => !d.upload && !d.failed)} />
+              <PartStage draft={shown} index={shownAt} count={drafts.length} busy={drafts.some((d) => !d.upload && !d.failed)} short={slicer} />
               <PartStrip drafts={drafts} selected={shown.key} over={over} disabled={sending} onSelect={setPicked} onRemove={drop} onBrowse={browse} />
               {dropError && <DropError error={dropError} />}
             </div>
