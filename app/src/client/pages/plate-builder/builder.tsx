@@ -474,10 +474,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     change(tab, (l) => removeCopies(l, gone));
     setSelected(new Set());
     setTool(null);
-    const one = gone.length === 1;
-    toast.note(
-      `${plural(gone.length, "object")} off the plate. ${codes[tab] ? `${one ? "It goes" : "They go"} back to waiting when you save.` : `${one ? "It stays" : "They stay"} waiting in the queue.`} Undo brings ${one ? "it" : "them"} back.`,
-    );
   };
 
   /* ----- clone ----- */
@@ -525,7 +521,8 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
     setSelected(new Set(wanted.map((w) => copyId(layout.copies.find((c) => c.id === w.of)!.partId, w.n))));
     setTool(null);
     const extra = wanted.filter((w) => isExtra(w.n, partOf(layout.copies.find((c) => c.id === w.of)!.partId)?.quantity ?? Infinity)).length;
-    toast.note(`${wanted.length === 1 ? "Cloned it" : `Cloned ${wanted.length} objects`}.${extra ? ` ${extra === 1 ? "It is an extra copy" : "They are extra copies"}, on top of what the job asked for.` : ""}`);
+    // Only worth saying when it is past what the job asked for.
+    if (extra) toast.note(`${extra === 1 ? "That is an extra copy" : `${extra} are extra copies`}, on top of what the job asked for.`);
   };
 
   /* ----- auto-arrange ----- */
@@ -579,11 +576,9 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       change(key, (l) => arranged(l, matrices, result.left, models, bedOf(key), Math.max(spacing, result.spacing ?? 0)));
       // More room than asked: its supports or brim need it.
       const roomier = result.spacing !== undefined && result.spacing > spacing ? ` ${result.spacing} mm apart, as its supports and brim need.` : "";
-      toast.note(
-        result.left.length
-          ? `Arranged what fits.${roomier} ${plural(result.left.length, "object")} did not fit on the bed and ${result.left.length === 1 ? "waits" : "wait"} beside it. Undo puts everything back.`
-          : `Arranged ${plural(items.length, "object")}.${roomier} Undo puts them back.`,
-      );
+      // Said only when something is not as asked: objects left over, or more room than set.
+      if (result.left.length) toast.note(`${plural(result.left.length, "object")} did not fit on the bed and ${result.left.length === 1 ? "waits" : "wait"} beside it.${roomier}`);
+      else if (roomier) toast.note(roomier.trim());
     } catch (error) {
       change(key, (l) => settle(tidy(l), models, bedOf(key)));
       const why = error instanceof Error && error.message ? ` (${error.message.replace(/\.$/, "")})` : "";
@@ -619,7 +614,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
           return matrix && model ? { ...c, rotation: fromMatrix(model, matrix).rotation } : c;
         }),
       }));
-      toast.note(`${slicer} turned ${items.length === 1 ? "it" : plural(items.length, "object")} the way ${items.length === 1 ? "it prints" : "they print"} best. Undo puts ${items.length === 1 ? "it" : "them"} back.`);
     } catch (error) {
       const why = error instanceof Error && error.message ? ` (${error.message.replace(/\.$/, "")})` : "";
       toast.note(`${slicer} could not orient${why}. Nothing was turned.`);
@@ -695,7 +689,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       setSelected(new Set(ids.map((p) => copyId(p, copy.n))));
       setTool(null);
       cheerBuddy();
-      toast.note(`Split into ${plural(ids.length, "object")}. ${KEYS.undo} joins them again.`);
     });
   };
 
@@ -851,8 +844,6 @@ export function Builder({ start, options, live, onReload }: { start: Start; opti
       if (list !== filaments[tab]) setFilamentsOf(tab, list);
     }
     change(tab, (l) => settle(picks.reduce((acc, p) => addCopies(acc, p.part.id, p.numbers, paintFor.get(p.part.id)), l), models, bed));
-    const count = picks.reduce((sum, p) => sum + p.numbers.length, 0);
-    toast.note(`${plural(count, "copy", "copies")} added to the plate.`);
   };
 
   /*
