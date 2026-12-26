@@ -67,6 +67,15 @@ export type Brain = {
   grab: () => void;
   hold: (clientX: number, clientY: number) => void;
   letGo: () => void;
+  /**
+   * The bin chore: stop where it is until `until` (performance.now() ms),
+   * facing `towardClientX`, standing quietly. Calling again only pushes the
+   * end later. Planned steps are kept and carried on with afterwards.
+   * False when it cannot (being carried, or sitting still for reduced motion).
+   */
+  holdBin: (until: number, towardClientX: number) => boolean;
+  /** A small happy hop with a heart: the last thing went in the bin. */
+  glad: () => void;
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -141,6 +150,8 @@ export function startStill(view: View, b: Body): Brain {
     grab: nothing,
     hold: nothing,
     letGo: nothing,
+    holdBin: () => false,
+    glad: nothing,
   };
 }
 
@@ -205,6 +216,9 @@ export function startBrain(view: View, b: Body): Brain {
     dropped: 0,
     visit: null as null | { el: Element; until: number },
     lastTick: 0,
+    /** Holding the bin out until then: it stands still, facing binX (client px). */
+    binUntil: 0,
+    binX: 0,
   };
   // Start somewhere along the right of the floor, out of the way of most content.
   s.x = xMin(floor, b) + (xMax(floor, b) - xMin(floor, b)) * (0.55 + Math.random() * 0.35);
@@ -235,6 +249,21 @@ export function startBrain(view: View, b: Body): Brain {
   };
   const faceToward = (x: number) => {
     if (Math.abs(x - s.x) > 2) face(x > s.x ? 1 : -1);
+  };
+  const binning = (now = performance.now()) => now < s.binUntil;
+  /** Turn to the rows going in the bin. */
+  const faceBin = () => {
+    const c = g.left + centre(s.x, b);
+    if (Math.abs(s.binX - c) > 6) face(s.binX > c ? 1 : -1);
+  };
+  /** Holding the bin: stop walking (keeping where it was going) and stand still. */
+  const standForBin = () => {
+    if (s.mode === "walk") {
+      s.steps.unshift({ kind: "walk", x: s.walkTo });
+      setMode("idle");
+    } else if (s.mode === "busy" || s.mode === "sleep") setMode("idle");
+    s.next = Math.max(s.next, s.binUntil + 250);
+    if (s.mode === "idle" || s.mode === "watch") faceBin();
   };
 
   /** Would its box cover a control, at box x on feet y? */
@@ -597,7 +626,8 @@ export function startBrain(view: View, b: Body): Brain {
     s.steps = [];
     s.endChoice = false;
     if (s.mood === "cheer" && s.moodUntil === Infinity) s.mood = null;
-    if (onFoot()) plan(now);
+    // Holding the bin: it sets off once that is done.
+    if (onFoot() && !binning(now)) plan(now);
   };
 
   const checkDuties = (now: number) => {
@@ -636,6 +666,7 @@ export function startBrain(view: View, b: Body): Brain {
 
   /** Turn toward what it is looking at, or the pointer if it is close. */
   const lookAbout = () => {
+    if (binning()) return faceBin();
     const c = g.left + cx();
     let tx: number | null = null;
     if (s.lookAt) tx = s.lookAt.x;
@@ -650,7 +681,8 @@ export function startBrain(view: View, b: Body): Brain {
     const control = blocker(view, g, b, s.x, s.y);
     const shy = Boolean(control);
     if (shy !== s.shy) view.shy((s.shy = shy));
-    if (!control || now < s.stuckUntil) return;
+    // Holding the bin: clicks already go through it (and the bin); it moves on after.
+    if (!control || now < s.stuckUntil || binning(now)) return;
     if (s.mode === "air" || s.mode === "climb" || s.mode === "mantle") return;
     // Already on its way somewhere (a pause before a jump counts): let it go.
     if (s.steps.length) return;
@@ -737,9 +769,12 @@ export function startBrain(view: View, b: Body): Brain {
     const typing = s.mode === "watch" && now < s.typingUntil;
     if (typing !== s.thinking) view.think((s.thinking = typing));
 
+    if (binning(now)) standForBin();
+
     switch (s.mode) {
       case "idle":
         lookAbout();
+        if (binning(now)) break;
         if (s.mood === "cheer") {
           if (now >= s.nextHop) {
             s.nextHop = now + 560;
@@ -1039,6 +1074,20 @@ export function startBrain(view: View, b: Body): Brain {
         setMode("air");
       }
       s.next = now;
+    },
+    holdBin: (until, towardClientX) => {
+      if (s.mode === "drag") return false;
+      const now = performance.now();
+      s.lastActive = now;
+      s.binUntil = Math.max(s.binUntil, until);
+      s.binX = towardClientX;
+      standForBin();
+      return true;
+    },
+    glad: () => {
+      if (!onFoot()) return;
+      view.fx("heart", s.x, s.y);
+      hop(300);
     },
   };
 }

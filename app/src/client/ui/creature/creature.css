@@ -163,6 +163,56 @@
   animation: buddy-burst 800ms cubic-bezier(0.2, 0.7, 0.4, 1) forwards;
 }
 
+/* The bin it takes out when things are deleted: beside it, on the side it faces. Never pressable. */
+.buddy-bin {
+  position: absolute;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  image-rendering: pixelated;
+}
+.buddy-bin,
+.buddy-bin-squash,
+.buddy-bin-flip {
+  display: block;
+  line-height: 0;
+}
+.buddy-bin-squash {
+  transform-origin: 50% 100%;
+}
+.buddy-bin-flip {
+  position: relative;
+}
+/* Hinged on the side by the buddy, so it opens toward the rows coming in. */
+.buddy-bin-lid {
+  position: absolute;
+  left: 0;
+  line-height: 0;
+  transform-origin: 1.5px calc(100% - 1.5px);
+  transition: transform 140ms cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.buddy-bin[data-open="true"] .buddy-bin-lid {
+  transform: rotate(-58deg);
+}
+
+/* Deleted rows flying to the bin: over the page and its drawers, under dialogs. */
+.buddy-ghosts {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  overflow: clip;
+  pointer-events: none;
+}
+.buddy-ghost {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--color-card, #fff);
+  box-shadow:
+    0 0 0 2px var(--color-ink, #1d1a33),
+    0 4px 0 2px rgb(23 23 43 / 0.16);
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .buddy {
     cursor: default;
@@ -170,7 +220,8 @@
   .buddy-z,
   .buddy-heart,
   .buddy-confetti,
-  .buddy-think {
+  .buddy-think,
+  .buddy-ghosts {
     display: none;
   }
 }

@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 
 import { Sprite } from "../pixel/sprite";
 
+import { BIN_BODY, BIN_COLOURS, BIN_LID, BIN_SCALE, BIN_W, LID_UP, startBin } from "./bin";
 import { startBrain, startStill, type Brain, type Fx as FxKind, type View } from "./brain";
 import { Creature, creatureName, useReducedMotion } from "./creature";
 import { framesOf, genomeOf, type Pose } from "./genome";
 import type { Body } from "./ledges";
 import "./creature.css";
 
-export { buddyLook, buddyVisit, cheerBuddy, sadBuddy } from "./senses";
+import { buddyBin } from "./senses";
+
+export { buddyBin, buddyLook, buddyVisit, cheerBuddy, sadBuddy, type BinItem } from "./senses";
 
 /*
  * Your own creature, out and about on the page.
@@ -19,7 +22,8 @@ export { buddyLook, buddyVisit, cheerBuddy, sadBuddy } from "./senses";
  * strolls along the bottom and the tops of the cards, climbs, naps after 30 s
  * with nothing happening, goes to see what you are doing, hops and shows a
  * heart when clicked, and can be picked up and dropped. cheerBuddy(),
- * sadBuddy(), buddyVisit(el) and buddyLook(el) from anywhere make it react.
+ * sadBuddy(), buddyVisit(el) and buddyLook(el) from anywhere make it react,
+ * and buddyBin(rows) has it take out a bin for deleted rows to fly into.
  * With reduced motion it sits still in the bottom-right corner.
  */
 
@@ -73,6 +77,12 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
   const [dragging, setDragging] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [fx, setFx] = useState<Fx[]>([]);
+  const [binOut, setBinOut] = useState(false);
+  const facingRef = useRef<1 | -1>(1);
+  const bin = useRef<HTMLSpanElement>(null);
+  const binSquash = useRef<HTMLSpanElement>(null);
+  const binLid = useRef<HTMLSpanElement>(null);
+  const ghosts = useRef<HTMLDivElement>(null);
   const fxId = useRef(0);
   const body = useMemo(() => bodyOf(seed, size), [seed, size]);
 
@@ -111,7 +121,10 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
       ground: () => ground.current,
       box: () => box.current,
       pose: setPose,
-      face: setFacing,
+      face: (f) => {
+        facingRef.current = f;
+        setFacing(f);
+      },
       think: setThinking,
       fx: spawn,
       place: (x, y, gap) => {
@@ -141,7 +154,27 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
       setPose("idle");
       setThinking(false);
     }
+    // Reduced motion: nobody listens for buddyBin(), so rows just go.
+    const stopBin = reduced
+      ? null
+      : startBin(
+          {
+            box: () => box.current,
+            bin: () => bin.current,
+            squash: () => binSquash.current,
+            lid: () => binLid.current,
+            layer: () => ghosts.current,
+            side: () => facingRef.current,
+            show: (on) =>
+              flushSync(() => {
+                setFacing(facingRef.current);
+                setBinOut(on);
+              }),
+          },
+          b,
+        );
     return () => {
+      stopBin?.();
       b.stop();
       brain.current = null;
     };
@@ -186,7 +219,7 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
   };
 
   const name = creatureName(seed);
-  return createPortal(
+  const groundLayer = (
     <div ref={ground} className="buddy-ground">
       <div
         ref={box}
@@ -211,6 +244,18 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
             <i />
           </span>
         )}
+        {binOut && (
+          <span ref={bin} aria-hidden className="buddy-bin" style={{ bottom: body.foot, left: facing > 0 ? body.right - 5 : body.left - BIN_W + 5 }}>
+            <span ref={binSquash} className="buddy-bin-squash">
+              <span className="buddy-bin-flip" style={facing < 0 ? { transform: "scaleX(-1)" } : undefined}>
+                <Sprite grid={BIN_BODY} palette={BIN_COLOURS} scale={BIN_SCALE} />
+                <span ref={binLid} className="buddy-bin-lid" style={{ top: -LID_UP }}>
+                  <Sprite grid={BIN_LID} palette={BIN_COLOURS} scale={BIN_SCALE} />
+                </span>
+              </span>
+            </span>
+          </span>
+        )}
       </div>
       {fx.map((f) => (
         <span key={f.id} aria-hidden className={`buddy-fx buddy-${f.kind}`} style={{ left: f.x, top: f.y, ...f.style }}>
@@ -218,7 +263,34 @@ export function Buddy({ seed, size = 72 }: { seed: string; size?: number }) {
           {f.kind === "z" && <Sprite grid={ZED} palette={ZED_COLOURS} scale={3} />}
         </span>
       ))}
-    </div>,
-    document.body,
+    </div>
   );
+  return (
+    <>
+      {createPortal(groundLayer, document.body)}
+      {/* Deleted rows on their way to the bin: over the page and its drawers, under dialogs. */}
+      {createPortal(<div ref={ghosts} className="buddy-ghosts" aria-hidden />, document.body)}
+    </>
+  );
+}
+
+/* In development, window.__buddyBinDemo() throws up to three list rows (or made-up ones) in the bin. */
+if (import.meta.env.DEV && typeof window !== "undefined") {
+  (window as unknown as { __buddyBinDemo?: (selector?: string) => boolean }).__buddyBinDemo = (selector = "li, tr") => {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
+      })
+      .slice(0, 3);
+    const items = rows.length
+      ? rows.map((el) => ({ node: el.cloneNode(true) as HTMLElement, rect: el.getBoundingClientRect() }))
+      : [0, 1, 2].map((i) => {
+          const node = document.createElement("div");
+          node.textContent = `Object ${i + 1}.stl`;
+          node.style.cssText = "display:flex;align-items:center;padding:0 12px;font:600 14px system-ui;color:#1d1a33;background:#fff";
+          return { node, rect: new DOMRect(window.innerWidth / 2 - 130, 140 + i * 48, 260, 40) };
+        });
+    return buddyBin(items);
+  };
 }

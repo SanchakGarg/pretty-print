@@ -20,6 +20,16 @@ export const buddyVisit = (el: Element | null | undefined) => el && window.dispa
 /** Make the buddy look toward `el` for a few seconds. */
 export const buddyLook = (el: Element | null | undefined) => el && window.dispatchEvent(new CustomEvent<Go>(GO, { detail: { kind: "look", el } }));
 
+/** A deleted thing on its way to the bin: a detached copy of its row, and where the row was on screen. */
+export type BinItem = { node: HTMLElement; rect: DOMRect };
+export const BIN = "pp:buddy-bin";
+/**
+ * Things were deleted: the buddy takes out a bin and `items` fly into it.
+ * True when the buddy took them (the caller lets the rows just go either
+ * way). False with no buddy, with reduced motion, or while it is carried.
+ */
+export const buddyBin = (items: BinItem[]): boolean => !window.dispatchEvent(new CustomEvent<BinItem[]>(BIN, { detail: items, cancelable: true }));
+
 /** The main buttons: yellow marker fill. */
 const MAIN_BUTTON = ".marker-fill";
 /** Fields you type in. */
